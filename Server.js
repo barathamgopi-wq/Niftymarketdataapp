@@ -807,6 +807,13 @@ function dashboard() {
 
 /* ---------------- ROUTES ---------------- */
 
+app.get('/app', (req, res) => {
+  res.sendFile(
+    path.join(__dirname, 'NIFTY_Demo_Live_Price_Ready-2.html')
+  );
+});
+
+
 app.get('/', (req, res) => {
   res.json({
     app: 'NIFTY V2 PRO',
