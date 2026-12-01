@@ -1,558 +1,118 @@
 <!doctype html>
-<html lang="te">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#07111f">
-<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<title>NIFTY Virtual Auto Trading</title>
+<title>NIFTY V2 PRO — Paper Dashboard</title>
 <style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
+:root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;background:#07111f;color:#e8f0fb;font:14px Arial,sans-serif}
-header{padding:18px 14px;text-align:center;background:#101e32;border-bottom:1px solid #28405d}
-h1{margin:0;color:#60c8ff;font-size:21px}
-header p{color:#a9bdd5;margin:8px 0 0;font-size:12px}
-main{max-width:1250px;margin:auto;padding:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.card{background:#101e32;border:1px solid #29405d;border-radius:12px;padding:14px;min-width:0;margin-bottom:12px}
-h2{font-size:15px;color:#83d5ff;margin:0 0 12px}
-.big{font-size:30px;font-weight:bold}
-.small{color:#9db1cb;font-size:12px;line-height:1.5}
-.row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #233650}
+header{padding:17px 12px;text-align:center;background:#101e32;border-bottom:1px solid #29405d}
+h1{margin:0;color:#60c8ff;font-size:21px}header p{margin:7px 0 0;color:#9db1cb;font-size:12px}
+main{max-width:1100px;margin:auto;padding:12px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{background:#101e32;border:1px solid #29405d;border-radius:12px;padding:14px;margin-bottom:12px;min-width:0}
+h2{font-size:15px;color:#83d5ff;margin:0 0 12px}.big{font-size:30px;font-weight:bold}
+.small{font-size:12px;color:#9db1cb;line-height:1.5}.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #233650}
 .row span:last-child{text-align:right;font-weight:bold;overflow-wrap:anywhere}
 .green{color:#4ade80}.red{color:#fb7185}.yellow{color:#facc15}.blue{color:#7dd3fc}
-.buttons{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-block;border-radius:20px;padding:5px 9px;background:#263b55;font-size:11px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;min-width:650px;font-size:12px}
+th,td{text-align:left;padding:9px;border-bottom:1px solid #29405d;white-space:nowrap}th{color:#83d5ff}
 button{border:0;border-radius:8px;padding:10px 13px;background:#0284c7;color:white;font-weight:bold}
-button.secondary{background:#33465f}
-table{border-collapse:collapse;width:100%;min-width:780px;font-size:12px}
-th,td{text-align:left;padding:8px;border-bottom:1px solid #29405d;white-space:nowrap}
-th{color:#83d5ff}
-.scroll{overflow:auto}
-.event{padding:8px 0;border-bottom:1px solid #263b55}
-.event b{color:#7dd3fc}
-.check{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-.check div{padding:8px;background:#172a42;border-radius:7px;font-size:12px}
-footer{text-align:center;color:#7389a6;padding:18px;font-size:11px}
-@media(max-width:700px){
-.grid{grid-template-columns:1fr}
-h1{font-size:18px}
-.big{font-size:26px}
-.check{grid-template-columns:1fr}
-}
+button.secondary{background:#33465f}.buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.event{padding:8px 0;border-bottom:1px solid #263b55}footer{text-align:center;color:#7389a6;padding:16px;font-size:11px}
+@media(max-width:650px){.grid{grid-template-columns:1fr}h1{font-size:18px}.big{font-size:27px}}
 </style>
 </head>
 <body>
-
-<header>
-<h1>📈 NIFTY VIRTUAL LIVE AUTO TRADING</h1>
-<p>REAL ORDERS: DISABLED FOREVER · VIRTUAL SIMULATION ONLY · Bharatham Gopi</p>
-</header>
-
+<header><h1>📈 NIFTY V2 PRO</h1><p>READ-ONLY MARKET DATA · PAPER TRADING ONLY · REAL ORDERS DISABLED</p></header>
 <main>
-
 <section class="card">
-<div class="row"><span>Backend</span><span id="connection" class="yellow">Connecting...</span></div>
-<div class="row"><span>Market session / Entry window</span><span id="session">--</span></div>
-<div class="row"><span>Virtual engine</span><span id="engine">--</span></div>
-<div class="row"><span>Storage</span><span id="storage">--</span></div>
-<div class="row"><span>Last scan cycle</span><span id="lastCycle">--</span></div>
-<div class="row"><span>Last error</span><span id="error">None</span></div>
-<div class="buttons" style="margin-top:12px">
-<button id="refresh">Refresh now</button>
-<button id="notify" class="secondary">Enable sound & notifications</button>
-</div>
-<div class="small" id="notifyState">Notifications permission required. Sound starts after enabling.</div>
-<div class="small" id="refreshTime">Dashboard not refreshed yet.</div>
+ <div class="row"><span>Backend</span><span id="connection" class="yellow">Connecting…</span></div>
+ <div class="row"><span>Mode</span><span class="green">PAPER ONLY</span></div>
+ <div class="row"><span>Scanner cycle</span><span id="cycle">--</span></div>
+ <div class="row"><span>Last update</span><span id="updated">--</span></div>
+ <div class="row"><span>Storage</span><span id="storage">--</span></div>
+ <div class="row"><span>Error</span><span id="error">None</span></div>
+ <div class="buttons"><button id="refresh">Refresh now</button></div>
+ <div class="small" id="refreshed">Not refreshed yet</div>
 </section>
-
 <div class="grid">
-<section class="card">
-<h2>📊 NIFTY LIVE</h2>
-<div class="big" id="nifty">--</div>
-<div class="small" id="feedTime">Waiting for live quote</div>
-<div class="row"><span>Feed</span><span id="feed">--</span></div>
-<div class="row"><span>Completed candle close</span><span id="candleClose">--</span></div>
-<div class="row"><span>Candle time</span><span id="candleTime">--</span></div>
+<section class="card"><h2>📊 NIFTY LIVE</h2><div class="big" id="spot">--</div>
+ <div class="row"><span>Trend</span><span id="trend">--</span></div>
+ <div class="row"><span>Feed</span><span id="feed">--</span></div>
+ <div class="row"><span>Completed candles</span><span id="count">--</span></div>
+ <div class="row"><span>Last candle</span><span id="candle">--</span></div>
 </section>
-
-<section class="card">
-<h2>📉 INDICATORS</h2>
-<div class="row"><span>EMA 9</span><span id="ema9">--</span></div>
-<div class="row"><span>EMA 21</span><span id="ema21">--</span></div>
-<div class="row"><span>RSI 14</span><span id="rsi">--</span></div>
-<div class="row"><span>NIFTY Futures VWAP</span><span id="vwap">--</span></div>
-<div class="row"><span>VWAP volume</span><span id="vwapVol">--</span></div>
-<div class="row"><span>VWAP source</span><span id="vwapSource">--</span></div>
-<div class="row"><span>Strategy signal</span><span id="signal" class="yellow">WAIT</span></div>
-<div class="small" id="reason">Waiting for strategy analysis...</div>
-</section>
-</div>
-
-<section class="card">
-<h2>🧠 STRATEGY CHECKLIST</h2>
-<div id="checks" class="check">Waiting for analysis...</div>
-<p class="small">
-CE: Completed candle close &gt; EMA9 &gt; EMA21, close &gt; Futures VWAP, RSI 55–70.
-PE: close &lt; EMA9 &lt; EMA21, close &lt; Futures VWAP, RSI 30–45.
-RSI 70 or above means no CE entry. All conditions must pass or WAIT.
-</p>
-</section>
-
-<section class="card">
-<h2>🔎 OPTION SCANNER</h2>
-<div class="small" id="optionInfo">Option scan pending.</div>
-<div class="scroll">
-<table>
-<thead>
-<tr>
-<th>Strike</th><th>Option</th><th>Symbol</th><th>Expiry</th>
-<th>Premium</th><th>Lot Size</th>
-</tr>
-</thead>
-<tbody id="optionRows">
-<tr><td colspan="6">No option scan yet</td></tr>
-</tbody>
-</table>
-</div>
-</section>
-
+<section class="card"><h2>📉 INDICATORS</h2>
+ <div class="row"><span>EMA 9</span><span id="ema9">--</span></div>
+ <div class="row"><span>EMA 21</span><span id="ema21">--</span></div>
+ <div class="row"><span>RSI 14</span><span id="rsi">--</span></div>
+ <div class="row"><span>VWAP</span><span id="vwap">--</span></div>
+ <div class="row"><span>VWAP volume</span><span id="volume">--</span></div>
+ <p class="small" id="indicatorNote">Waiting for completed candles.</p>
+</section></div>
+<section class="card"><h2>🔎 CE / PE OPTION SCANNER</h2><div class="small" id="scanNote">Waiting for scan…</div>
+<div class="scroll"><table><thead><tr><th>Side</th><th>Strike</th><th>Expiry</th><th>Premium</th><th>Bid</th><th>Ask</th><th>Spread %</th><th>RSI</th><th>EMA slope</th><th>Decision</th><th>Reason</th></tr></thead><tbody id="scanner"><tr><td colspan="11">Loading…</td></tr></tbody></table></div></section>
 <div class="grid">
-<section class="card">
-<h2>🤖 VIRTUAL TRADE STATUS</h2>
-<div class="row"><span>Open trades</span><span id="openCount">0</span></div>
-<div class="row"><span>Today's closed P&amp;L</span><span id="todayPnl">--</span></div>
-<div class="row"><span>All-time closed P&amp;L</span><span id="totalPnl">--</span></div>
-<div class="row"><span>Floating P&amp;L</span><span id="floatingPnl">--</span></div>
-<div class="row"><span>Trade records preserved</span><span id="recordCount">--</span></div>
-<div class="small">
-Entry premium ఆధారంగా SL 10% / Target 20%.
-Quantity = contract lot size.
-Virtual trade మాత్రమే.
-</div>
+<section class="card"><h2>🤖 PAPER TRADE</h2><div id="active">No open paper trade</div>
+ <div class="row"><span>Today's trades</span><span id="tradeCount">0</span></div>
+ <div class="row"><span>Today's estimated net P&amp;L</span><span id="dayNet">₹0</span></div>
+ <div class="row"><span>Losses in a row</span><span id="losses">0</span></div>
 </section>
-
-<section class="card">
-<h2>🔔 ALERTS</h2>
-<div class="small" id="alerts">No new entry/exit alerts yet.</div>
-</section>
-</div>
-
-<section class="card">
-<h2>📜 TRADE HISTORY</h2>
-<div class="scroll">
-<table>
-<thead>
-<tr>
-<th>Entry Time</th><th>Symbol</th><th>Side</th><th>Qty</th>
-<th>Entry</th><th>Target</th><th>SL</th><th>Exit</th>
-<th>P&amp;L</th><th>Status</th><th>Exit Reason</th>
-</tr>
-</thead>
-<tbody id="trades"><tr><td colspan="11">Loading...</td></tr></tbody>
-</table>
-</div>
-</section>
-
-<section class="card">
-<h2>🖥️ BACKEND ACTIVITY</h2>
-<div id="activity" class="small">Loading activity...</div>
-</section>
-
-<section class="card">
-<h2>⚠️ SAFETY</h2>
-<p class="small">
-Virtual/paper trading only. Real-money order API is not used.
-Market data, candles, Futures VWAP, option quote or storage failure
-must not cause real orders. This is not investment advice.
-Browser alerts require this page open. Server runs on Railway.
-</p>
-</section>
-
-<footer>Bharatham Gopi · NIFTY Virtual Trading · REAL ORDERS DISABLED</footer>
+<section class="card"><h2>🛡️ RISK SETTINGS</h2>
+ <div class="row"><span>Initial stop loss</span><span>−10%</span></div>
+ <div class="row"><span>Target</span><span>+20%</span></div>
+ <div class="row"><span>Max trades/day</span><span>2</span></div>
+ <div class="row"><span>Max consecutive losses</span><span>2</span></div>
+ <div class="row"><span>Real orders</span><span class="green">DISABLED</span></div>
+</section></div>
+<section class="card"><h2>📜 PAPER TRADE HISTORY</h2><div class="scroll"><table><thead><tr><th>Entry time</th><th>Side</th><th>Strike</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Net P&amp;L (est.)</th><th>Status</th><th>Reason</th></tr></thead><tbody id="history"><tr><td colspan="9">No records yet</td></tr></tbody></table></div></section>
+<section class="card"><h2>🖥️ BACKEND LOGS</h2><div id="logs" class="small">Loading…</div></section>
+<section class="card"><h2>⚠️ IMPORTANT</h2><p class="small">Paper simulation only. No real orders are placed. VWAP is unavailable if candle volume is zero; in that case trend is WAIT and the scanner will not create entries. Option quotes and lot size must be validated. Estimated charges are illustrative, not actual brokerage/tax calculations. Keep this page open for live browser updates.</p></section>
+<footer>Bharatham Gopi · NIFTY V2 PRO · PAPER ONLY</footer>
 </main>
-
 <script>
 'use strict';
-
-const $ = id => document.getElementById(id);
-
-const fmt = x =>
-  x == null || x === '' || !Number.isFinite(Number(x))
-    ? '--'
-    : Number(x).toLocaleString('en-IN',{maximumFractionDigits:2});
-
-const money = x =>
-  x == null || !Number.isFinite(Number(x))
-    ? '--'
-    : '₹' + fmt(x);
-
-const dt = x =>
-  x ? new Date(x).toLocaleString('en-IN',{
-    timeZone:'Asia/Kolkata',
-    dateStyle:'short',
-    timeStyle:'medium'
-  }) : '--';
-
-let audio = null;
-let soundEnabled = false;
-let refreshing = false;
-let knownAlerts = new Set();
-
-async function get(path) {
-  const response = await fetch(path + '?_=' + Date.now(), {
-    cache:'no-store',
-    headers:{'Cache-Control':'no-cache'}
-  });
-
-  if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
-  return response.json();
+const $=id=>document.getElementById(id);
+const fmt=x=>x==null||!Number.isFinite(Number(x))?'--':Number(x).toLocaleString('en-IN',{maximumFractionDigits:2});
+const money=x=>x==null?'--':'₹'+fmt(x);
+const date=x=>x?new Date(x).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'--';
+async function get(url){const r=await fetch(url+'?_='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error(url+' HTTP '+r.status);return r.json();}
+function td(tr,value){const e=document.createElement('td');e.textContent=value==null?'--':String(value);tr.appendChild(e);}
+async function refresh(){
+ try{
+  const d=await get('/api/dashboard');
+  $('connection').textContent=d.feed==='connected'?'CONNECTED':'CHECK FEED';
+  $('connection').className=d.feed==='connected'?'green':'yellow';
+  $('cycle').textContent=d.cycleStatus||'--';$('updated').textContent=date(d.lastUpdate);
+  $('storage').textContent=d.storageReady?'READY':'NOT READY';
+  $('storage').className=d.storageReady?'green':'red';
+  $('error').textContent=d.error||d.storageError||'None';
+  $('spot').textContent=fmt(d.niftyLtp);$('trend').textContent=d.trend||'WAIT';
+  $('trend').className=d.trend==='BULLISH'?'green':d.trend==='BEARISH'?'red':'yellow';
+  $('feed').textContent=d.feed||'--';
+  const i=d.indicators||{};$('ema9').textContent=fmt(i.ema9);$('ema21').textContent=fmt(i.ema21);
+  $('rsi').textContent=fmt(i.rsi14);$('vwap').textContent=fmt(i.vwap);
+  $('volume').textContent=fmt(i.vwapVolume);$('count').textContent=i.count??'--';
+  $('candle').textContent=date(i.candle?.ts);
+  $('indicatorNote').textContent=i.vwap==null?'VWAP unavailable: candle volume is zero or missing. Trend remains WAIT.':'Indicators calculated from completed 5-minute candles.';
+  const rows=$('scanner');rows.replaceChildren();
+  (d.scanner||[]).forEach(x=>{const tr=document.createElement('tr');[x.side,x.strike,x.expiry,money(x.ltp),fmt(x.bid),fmt(x.ask),fmt(x.spreadPct),fmt(x.rsi14),x.emaSlope,x.decision,x.reason].forEach(v=>td(tr,v));rows.appendChild(tr);});
+  if(!rows.children.length){const tr=document.createElement('tr');td(tr,'No candidates: trend/expiry/data may be unavailable');rows.appendChild(tr);}
+  $('scanNote').textContent='Both CE and PE sides are checked when a valid trend is available.';
+  const a=d.activeTrade;
+  $('active').textContent=a?`${a.side} ${a.strike} · Entry ${money(a.entry)} · LTP ${money(a.ltp)} · SL ${money(a.sl)} · Target ${money(a.target)} · Qty ${a.qty}`:'No open paper trade';
+  $('tradeCount').textContent=d.day?.count??0;$('dayNet').textContent=money(d.day?.net??0);$('losses').textContent=d.day?.losses??0;
+  const hist=$('history');hist.replaceChildren();
+  (d.trades||[]).forEach(t=>{const tr=document.createElement('tr');[date(t.entryTime),t.side,t.strike,t.qty,money(t.entry),money(t.exit),money(t.net),t.status,t.exitReason].forEach(v=>td(tr,v));hist.appendChild(tr);});
+  if(!hist.children.length){const tr=document.createElement('tr');td(tr,'No closed paper trades yet');hist.appendChild(tr);}
+  const logs=$('logs');logs.replaceChildren();
+  (d.logs||[]).slice(0,20).forEach(x=>{const div=document.createElement('div');div.className='event';div.textContent=`${date(x.time)} · ${x.type||'INFO'} · ${x.message}`;logs.appendChild(div);});
+  $('refreshed').textContent='Dashboard refreshed: '+date(new Date().toISOString());
+ }catch(e){$('connection').textContent='ERROR';$('connection').className='red';$('error').textContent=e.message;}
 }
-
-function cell(row,value) {
-  const td = document.createElement('td');
-  td.textContent = value == null ? '--' : String(value);
-  row.appendChild(td);
-}
-
-function showStatus(id,text,kind) {
-  const el = $(id);
-  el.textContent = text;
-  el.className = kind || '';
-}
-
-function istMarketStatus() {
-  const parts = new Intl.DateTimeFormat('en-GB',{
-    timeZone:'Asia/Kolkata',
-    weekday:'short',
-    hour:'2-digit',
-    minute:'2-digit',
-    hourCycle:'h23'
-  }).formatToParts(new Date());
-
-  const getPart = key => parts.find(x => x.type === key)?.value;
-  const day = getPart('weekday');
-  const minutes = Number(getPart('hour'))*60 + Number(getPart('minute'));
-  const weekday = !['Sat','Sun'].includes(day);
-
-  const marketOpen = weekday && minutes >= 555 && minutes <= 930;
-  const entryAllowed = weekday && minutes >= 555 && minutes <= 915;
-
-  return {
-    marketOpen,
-    entryAllowed,
-    text:(marketOpen ? 'OPEN' : 'CLOSED') +
-      ' / ' + (entryAllowed ? 'ENTRY ALLOWED' : 'ENTRY BLOCKED')
-  };
-}
-
-function renderChecks(data) {
-  const root = $('checks');
-  root.replaceChildren();
-
-  const checks = data?.checks || [];
-
-  if (!checks.length) {
-    root.textContent = 'Strategy checklist not available.';
-    return;
-  }
-
-  checks.forEach(item => {
-    const box = document.createElement('div');
-    const heading = document.createElement('b');
-    const value = document.createElement('div');
-
-    heading.textContent = (item.status || 'WAIT') + ' · ' + (item.name || '');
-    heading.className =
-      item.status === 'PASS' ? 'green' :
-      item.status === 'FAIL' ? 'red' : 'yellow';
-
-    let actual = item.actual;
-    if (typeof actual === 'string' && actual.includes('T')) {
-      actual = dt(actual);
-    } else if (typeof actual === 'number') {
-      actual = fmt(actual);
-    }
-
-    value.textContent = 'Value: ' + (actual ?? '--') +
-      ' | Rule: ' + (item.rule || '--');
-
-    box.append(heading,value);
-    root.appendChild(box);
-  });
-}
-
-function beep() {
-  if (!soundEnabled) return;
-
-  try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-
-    oscillator.connect(gain);
-    gain.connect(audio.destination);
-    oscillator.frequency.value = 880;
-    gain.gain.value = 0.08;
-    oscillator.start();
-    oscillator.stop(audio.currentTime + 0.22);
-  } catch(e) {
-    console.log('Sound unavailable',e);
-  }
-}
-
-function alertUser(title,message) {
-  beep();
-
-  if ('Notification' in window && Notification.permission === 'granted') {
-    try {
-      new Notification(title,{body:message});
-    } catch(e) {}
-  }
-}
-
-function renderTrades(data) {
-  const root = $('trades');
-  root.replaceChildren();
-
-  const trades = Array.isArray(data?.trades) ? data.trades : [];
-  const summary = data?.summary || {};
-
-  $('recordCount').textContent = trades.length;
-  $('openCount').textContent =
-    summary.openTradeCount ?? trades.filter(x=>x.status==='OPEN').length;
-  $('todayPnl').textContent = money(summary.todayPnl);
-  $('totalPnl').textContent = money(summary.allTimePnl);
-  $('floatingPnl').textContent = money(summary.floatingPnl);
-
-  [...trades].reverse().forEach(trade => {
-    const row = document.createElement('tr');
-
-    [
-      dt(trade.entryTime),
-      trade.symbol,
-      trade.type,
-      trade.quantity,
-      fmt(trade.entryPrice),
-      fmt(trade.targetPrice),
-      fmt(trade.stopPrice),
-      fmt(trade.exitPrice),
-      money(trade.pnl),
-      trade.status,
-      trade.exitReason
-    ].forEach(value=>cell(row,value));
-
-    root.appendChild(row);
-  });
-
-  if (!trades.length) {
-    const row = document.createElement('tr');
-    cell(row,'No trades recorded yet');
-    root.appendChild(row);
-  }
-}
-
-function renderOptions(data) {
-  const root = $('optionRows');
-  root.replaceChildren();
-
-  const option = data?.option;
-  if (option) {
-    const row = document.createElement('tr');
-
-    [
-      option.strike,
-      option.optionType,
-      option.tradingSymbol,
-      option.expiry,
-      fmt(option.premium),
-      option.lotSize
-    ].forEach(value=>cell(row,value));
-
-    root.appendChild(row);
-    $('optionInfo').textContent =
-      'Confirmed virtual scan result · ' + (option.optionType || '--');
-  } else {
-    const row = document.createElement('tr');
-    cell(row,data?.message || 'WAIT — no confirmed CE/PE signal');
-    root.appendChild(row);
-    $('optionInfo').textContent =
-      'Scanner waiting for all strategy conditions.';
-  }
-}
-
-function renderActivity(data) {
-  const root = $('activity');
-  root.replaceChildren();
-
-  const events = Array.isArray(data?.data) ? data.data : [];
-
-  events.slice(0,35).forEach(event => {
-    const div = document.createElement('div');
-    div.className = 'event';
-
-    const heading = document.createElement('b');
-    heading.textContent =
-      '[' + (event.type || 'EVENT') + '] ' + dt(event.time) + ' ';
-
-    const message = document.createTextNode(
-      (event.message || '') + ' ' + JSON.stringify(event.detail || {})
-    );
-
-    div.append(heading,message);
-    root.appendChild(div);
-  });
-
-  if (!events.length) root.textContent = 'No backend activity received yet.';
-
-  const alerts = events.filter(event=>event.type==='ENTRY'||event.type==='EXIT');
-
-  if (alerts.length) {
-    const latest = alerts[0];
-    const key = latest.type + ':' + latest.time;
-
-    $('alerts').textContent = latest.message + ' · ' + dt(latest.time);
-
-    if (!knownAlerts.has(key)) {
-      knownAlerts.add(key);
-      alertUser(
-        latest.type === 'ENTRY' ? 'Virtual trade entered' : 'Virtual trade exited',
-        latest.message || 'Trade update'
-      );
-    }
-  }
-}
-
-async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
-
-  try {
-    const results = await Promise.allSettled([
-      get('/health'),
-      get('/status'),
-      get('/nifty'),
-      get('/indicators'),
-      get('/demo-status'),
-      get('/demo-trades'),
-      get('/activity'),
-      get('/option-scan')
-    ]);
-
-    const names = [
-      'health','backendStatus','nifty','indicators',
-      'demoStatus','trades','activity','options'
-    ];
-
-    const result = {};
-    results.forEach((item,index) => {
-      if (item.status === 'fulfilled') result[names[index]] = item.value;
-      else console.error(names[index],item.reason);
-    });
-
-    const h = result.health;
-    const bs = result.backendStatus;
-    const n = result.nifty;
-    const a = result.indicators;
-    const t = result.trades;
-    const ev = result.activity;
-    const op = result.options;
-
-    if (h && bs) {
-      showStatus(
-        'connection',
-        'Connected · ' + (bs.feedStatus || 'Feed status unknown'),
-        h.status === 'ok' ? 'green' : 'yellow'
-      );
-
-      $('session').textContent = istMarketStatus().text;
-      $('engine').textContent = bs.cycleStatus || 'Virtual Engine';
-      $('storage').textContent = bs.storageReady
-        ? 'READY · Railway volume'
-        : 'BLOCKED · ' + (bs.storageError || 'Storage unavailable');
-
-      $('lastCycle').textContent = dt(bs.lastCycleTime);
-      $('error').textContent = bs.cycleError || 'None';
-
-      showStatus('storage',$('storage').textContent,
-        bs.storageReady ? 'green' : 'red');
-    }
-
-    if (n) {
-      $('feed').textContent = n.status || 'OK';
-      const price = n.ltp ?? n.data?.ltp ?? n.nifty ?? null;
-      $('nifty').textContent = fmt(price);
-      $('feedTime').textContent = 'Quote: ' + dt(n.time || n.lastUpdateTime);
-    }
-
-    if (a) {
-      $('candleClose').textContent = fmt(a.candleClose);
-      $('candleTime').textContent = dt(a.candleTime);
-      $('ema9').textContent = fmt(a.ema9);
-      $('ema21').textContent = fmt(a.ema21);
-      $('rsi').textContent = fmt(a.rsi);
-      $('vwap').textContent = fmt(a.vwap);
-      $('vwapVol').textContent = fmt(a.vwapVolume);
-      $('vwapSource').textContent = a.vwapSource || '--';
-
-      $('signal').textContent = a.signal || 'WAIT';
-      $('reason').textContent = a.reason || a.message || '--';
-
-      showStatus('signal',a.signal||'WAIT',
-        a.signal==='BUY CE'?'green':
-        a.signal==='BUY PE'?'red':'yellow');
-
-      renderChecks(a);
-    }
-
-    if (t) renderTrades(t);
-    if (ev) renderActivity(ev);
-    if (op) renderOptions(op);
-
-    $('refreshTime').textContent =
-      'Last dashboard refresh: ' + dt(new Date().toISOString());
-
-    const errors = results
-      .map((item,index)=>item.status==='rejected'
-        ? names[index]+': '+item.reason.message : null)
-      .filter(Boolean);
-
-    if (errors.length) $('error').textContent = errors.join(' | ');
-
-  } catch(error) {
-    $('connection').textContent = 'Refresh error';
-    $('error').textContent = error.message;
-  } finally {
-    refreshing = false;
-  }
-}
-
-$('refresh').addEventListener('click',refresh);
-
-$('notify').addEventListener('click',async()=>{
-  soundEnabled = true;
-
-  if (window.AudioContext || window.webkitAudioContext) {
-    try {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      if (audio.state==='suspended') await audio.resume();
-    } catch(e) {}
-  }
-
-  if ('Notification' in window) {
-    const permission = await Notification.requestPermission();
-    $('notifyState').textContent =
-      'Notification permission: '+permission+'. Sound enabled.';
-  } else {
-    $('notifyState').textContent =
-      'Notifications unavailable. Sound enabled where supported.';
-  }
-
-  beep();
-});
-
-refresh();
-setInterval(refresh,5000);
+$('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,5000);
 </script>
-</body>
-</html>
+</body></html>
