@@ -1,3 +1,4 @@
+
 'use strict';
 
 /*
@@ -25,10 +26,7 @@ app.use((req, res, next) => {
 const PORT = Number(process.env.PORT || 8080);
 const TOKEN = process.env.UPSTOX_ACCESS_TOKEN;
 const SPOT_KEY = 'NSE_INDEX|Nifty 50';
-
-const DATA_DIR =
-  process.env.RAILWAY_VOLUME_MOUNT_PATH || '/data';
-
+const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || '/data';
 const SAVE_FILE = path.join(DATA_DIR, 'nifty-v2-paper.json');
 
 const CFG = {
@@ -41,14 +39,12 @@ const CFG = {
   maxTradesDay: 2,
   maxLossesInRow: 2,
   cooldownMin: 15,
-  lock1At: 10,
-  lock1Pct: 2,
-  lock2At: 15,
-  lock2Pct: 8,
-  trailStart: 20,
-  trailPct: 0.85,
+  trailStart: 8,
+  trailPct: 0.96,
   spreadMaxPct: 2.5,
-  maxCandidatesPerSide: 2
+  maxCandidatesPerSide: 2,
+  earlyExitMinProfitPct: 2,
+  earlyExitConfirmCandles: 2
 };
 
 let state = {
@@ -192,7 +188,7 @@ function completedCandles(candles, minutes) {
 /* ---------------- INDICATORS ---------------- */
 
 function ema(values, period) {
-  if (values.length < period) return null;
+  if (!Array.isArray(values) || values.length < period) return null;
 
   const k = 2 / (period + 1);
   let value = values.slice(0, period)
@@ -205,7 +201,7 @@ function ema(values, period) {
 }
 
 function rsi(values, period = 14) {
-  if (values.length <= period) return null;
+  if (!Array.isArray(values) || values.length <= period) return null;
 
   let gains = 0;
   let losses = 0;
@@ -243,7 +239,10 @@ function vwap(candles) {
     volume += v;
   }
 
-  return volume > 0 ? pv / volume : null;
+  return {
+    value: volume > 0 ? pv / volume : null,
+    volume
+  };
 }
 
 function calcIndicators(candles) {
@@ -276,12 +275,6 @@ function trend5(i) {
 
 /* ---------------- FUTURES VWAP ---------------- */
 
-/*
- Futures contract discovery is deliberately not guessed.
- Set NIFTY_FUTURES_KEY in Railway Variables after verifying
- the current contract's exact instrument_key from Upstox.
-*/
-
 async function getFuturesData() {
   const key = process.env.NIFTY_FUTURES_KEY;
 
@@ -310,8 +303,8 @@ async function getFuturesData() {
     5
   );
 
-  const futuresVwap = vwap(candles);
-  const volume = candles.reduce((s, c) => s + (num(c.v) || 0), 0);
+  const result = vwap(candles);
+  const futuresVwap = result.value;
 
   state.futuresInstrumentKey = key;
   state.futuresLtp = futuresLtp;
@@ -331,7 +324,7 @@ async function getFuturesData() {
   return {
     vwap: spotEquivalent,
     futuresVwap,
-    volume,
+    volume: result.volume,
     source: 'NIFTY FUTURES APPROXIMATION',
     futuresLtp,
     basis
@@ -460,13 +453,85 @@ function makeCandidate(row, side, spot) {
   };
 }
 
+function trendAllowsSide(side) {
+  return side === 'CE'
+    ? state.trend === 'BULLISH'
+    : state.trend === 'BEARISH';
+}
+
+async function getOptionAnalysis(key, side) {
+  const candles = completedCandles(await getCandles(key, 1), 1);
+  const closes = candles.map(x => x.c);
+
+  if (candles.length < 22) {
+    return {
+      ready: false,
+      count: candles.length,
+      reason: 'Need at least 22 completed 1m candles'
+    };
+  }
+
+  const last = candles.at(-1);
+  const prev = candles.at(-2);
+
+  const e9 = ema(closes, 9);
+  const e21 = ema(closes, 21);
+  const e9Prev = ema(closes.slice(0, -1), 9);
+  const e21Prev = ema(closes.slice(0, -1), 21);
+  const r = rsi(closes, 14);
+
+  const slope =
+    e9 > e9Prev ? 'UP' :
+    e9 < e9Prev ? 'DOWN' : 'FLAT';
+
+  const volume = num(last.v) || 0;
+  const previousVolume = num(prev.v) || 0;
+
+  const breakout = side === 'CE'
+    ? last.c > last.o && last.c > prev.h
+    : last.c < last.o && last.c < prev.l;
+
+  const emaAligned = side === 'CE'
+    ? e9 > e21 && slope === 'UP'
+    : e9 < e21 && slope === 'DOWN';
+
+  const rsiOK = r != null && (
+    side === 'CE'
+      ? r >= 50 && r <= 75
+      : r >= 25 && r <= 50
+  );
+
+  const volumeOK = volume > 0;
+
+  return {
+    ready: true,
+    count: candles.length,
+    last,
+    previous: prev,
+    ema9: e9,
+    ema21: e21,
+    ema9Prev: e9Prev,
+    ema21Prev: e21Prev,
+    emaSlope: slope,
+    rsi14: r,
+    candleVolume: volume,
+    previousVolume,
+    breakout,
+    emaAligned,
+    rsiOK,
+    volumeOK,
+    lastCandleTime: last.ts,
+    qualified: breakout && emaAligned && rsiOK && volumeOK
+  };
+}
+
 async function scanSide(chain, side, spot) {
   const rows = chain
     .filter(r => Number.isFinite(Number(r.strike_price)))
     .sort((a, b) =>
       Math.abs(Number(a.strike_price) - spot) -
       Math.abs(Number(b.strike_price) - spot))
-    .slice(0, 5);
+    .slice(0, 12);
 
   const output = [];
 
@@ -475,7 +540,8 @@ async function scanSide(chain, side, spot) {
     if (!c) continue;
 
     const reasons = [];
-    const premiumOK = c.ltp >= CFG.premiumMin && c.ltp <= CFG.premiumMax;
+    const premiumOK =
+      c.ltp >= CFG.premiumMin && c.ltp <= CFG.premiumMax;
 
     const spreadOK =
       c.bid != null && c.ask != null &&
@@ -487,52 +553,46 @@ async function scanSide(chain, side, spot) {
     if (!spreadOK) reasons.push('Bid/ask unavailable or spread too wide');
 
     try {
-      const candles = completedCandles(await getCandles(c.key, 1), 1);
+      const a = await getOptionAnalysis(c.key, side);
 
-      if (candles.length < 16) {
-        reasons.push('Need 16 completed 1m candles');
+      c.candleCount = a.count;
+      c.ema9 = a.ema9 ?? null;
+      c.ema21 = a.ema21 ?? null;
+      c.rsi14 = a.rsi14 ?? null;
+      c.emaSlope = a.emaSlope ?? 'WAIT';
+      c.candleVolume = a.candleVolume ?? 0;
+      c.lastCandleTime = a.lastCandleTime ?? null;
+      c.breakout = a.breakout ?? false;
+
+      if (!a.ready) {
+        reasons.push(a.reason);
       } else {
-        const closes = candles.map(x => x.c);
-        const last = candles.at(-1);
-        const prev = candles.at(-2);
+        if (!a.breakout) reasons.push('1m breakout not confirmed');
+        if (!a.emaAligned) reasons.push('EMA9/EMA21 not aligned');
+        if (!a.rsiOK) reasons.push('RSI filter failed');
+        if (!a.volumeOK) reasons.push('Candle volume unavailable');
+      }
 
-        c.rsi14 = rsi(closes);
-        c.ema9 = ema(closes, 9);
-        c.ema9Prev = ema(closes.slice(0, -1), 9);
+      if (!trendAllowsSide(side)) {
+        reasons.push(`NIFTY trend ${state.trend} not aligned`);
+      }
 
-        c.emaSlope =
-          c.ema9 > c.ema9Prev ? 'UP' :
-          c.ema9 < c.ema9Prev ? 'DOWN' : 'FLAT';
-
-        const breakout = side === 'CE'
-          ? last.c > last.o && last.c > prev.h
-          : last.c < last.o && last.c < prev.l;
-
-        const slopeOK = side === 'CE'
-          ? c.emaSlope === 'UP'
-          : c.emaSlope === 'DOWN';
-
-        const rsiOK = c.rsi14 != null && (
-          side === 'CE'
-            ? c.rsi14 >= 50 && c.rsi14 <= 75
-            : c.rsi14 >= 25 && c.rsi14 <= 50
-        );
-
-        if (!breakout) reasons.push('1m breakout not confirmed');
-        if (!slopeOK) reasons.push('EMA9 slope not aligned');
-        if (!rsiOK) reasons.push('RSI filter failed');
-
-        if (reasons.length === 0 && premiumOK && spreadOK) {
-          c.decision = 'QUALIFIED';
-          c.reason = 'All paper-entry filters passed';
-        }
+      if (
+        a.ready &&
+        a.qualified &&
+        premiumOK &&
+        spreadOK &&
+        trendAllowsSide(side)
+      ) {
+        c.decision = 'QUALIFIED';
+        c.reason = 'NIFTY trend + completed 1m option filters passed';
       }
     } catch (e) {
       reasons.push(`Option candle/API issue: ${e.message}`);
     }
 
     if (c.decision !== 'QUALIFIED') {
-      c.reason = reasons.join('; ') || 'No entry';
+      c.reason = reasons.join('; ') || 'Waiting for entry conditions';
     }
 
     output.push(c);
@@ -585,11 +645,13 @@ function openPaperTrade(candidate, lotSize) {
     ltp: entry,
     qty: lotSize,
     entryTime: new Date().toISOString(),
-    initialSL: entry * 0.90,
-    sl: entry * 0.90,
-    target: entry * 1.20,
+    initialSL: entry * (1 - CFG.initialSlPct / 100),
+    sl: entry * (1 - CFG.initialSlPct / 100),
+    target: entry * (1 + CFG.targetPct / 100),
     peak: entry,
     lockStage: 0,
+    earlyExitCount: 0,
+    lastExitCandleTime: null,
     charges: CFG.estimatedCharges,
     gross: 0,
     net: -CFG.estimatedCharges,
@@ -598,7 +660,10 @@ function openPaperTrade(candidate, lotSize) {
   };
 
   state.day.count++;
-  log(`PAPER ENTRY ${candidate.side} ${candidate.strike} @ ${entry}`, 'ENTRY');
+  log(
+    `PAPER ENTRY ${candidate.side} ${candidate.strike} @ ${entry}`,
+    'ENTRY'
+  );
   saveState();
 }
 
@@ -629,7 +694,10 @@ function closePaperTrade(price, reason) {
   }
 
   state.activeTrade = null;
-  log(`PAPER EXIT ${reason} @ ${price} net ₹${net.toFixed(2)}`, 'EXIT');
+  log(
+    `PAPER EXIT ${reason} @ ${price} net ₹${net.toFixed(2)}`,
+    'EXIT'
+  );
   saveState();
 }
 
@@ -638,31 +706,99 @@ function updatePaperTrade(price) {
   if (!t || price == null || price <= 0) return;
 
   t.ltp = price;
-  t.peak = Math.max(t.peak, price);
+  t.peak = Math.max(t.peak || t.entry, price);
 
   const gain = (price / t.entry - 1) * 100;
+  let proposedSL = t.sl || t.initialSL;
 
-  if (gain >= CFG.lock2At && t.lockStage < 2) {
-    t.sl = Math.max(t.sl, t.entry * (1 + CFG.lock2Pct / 100));
-    t.lockStage = 2;
-    log('Profit lock stage 2 activated');
-  } else if (gain >= CFG.lock1At && t.lockStage < 1) {
-    t.sl = Math.max(t.sl, t.entry * (1 + CFG.lock1Pct / 100));
-    t.lockStage = 1;
-    log('Profit lock stage 1 activated');
-  }
+  if (gain >= 5) proposedSL = Math.max(proposedSL, t.entry * 1.01);
+  if (gain >= 8) proposedSL = Math.max(proposedSL, t.entry * 1.04);
+  if (gain >= 10) proposedSL = Math.max(proposedSL, t.entry * 1.06);
+  if (gain >= 12) proposedSL = Math.max(proposedSL, t.entry * 1.08);
+  if (gain >= 15) proposedSL = Math.max(proposedSL, t.entry * 1.11);
+  if (gain >= 18) proposedSL = Math.max(proposedSL, t.entry * 1.14);
 
   if (gain >= CFG.trailStart) {
-    t.sl = Math.max(t.sl, t.peak * CFG.trailPct);
+    proposedSL = Math.max(
+      proposedSL,
+      t.peak * CFG.trailPct
+    );
   }
 
-  if (price <= t.sl) closePaperTrade(price, 'STOP/LOCK');
-  else if (price >= t.target) closePaperTrade(price, 'TARGET');
+  // SL can never move downward.
+  t.sl = Math.max(t.sl || t.initialSL, proposedSL);
+
+  saveState();
+
+  if (price >= t.target) {
+    closePaperTrade(price, 'TARGET_20_PERCENT');
+    return;
+  }
+
+  if (price <= t.sl) {
+    closePaperTrade(price, 'TRAILING_STOP_LOSS');
+    return;
+  }
+}
+
+/*
+ Early Exit:
+ Uses only new completed 1-minute option candles.
+ Requires two consecutive adverse completed candles.
+ This is a paper-trading protection, not a guaranteed exit price.
+*/
+async function checkEarlyExit() {
+  const t = state.activeTrade;
+  if (!t) return;
+
+  const candles = completedCandles(
+    await getCandles(t.key, 1),
+    1
+  );
+
+  if (candles.length < 22) return;
+
+  const last = candles.at(-1);
+
+  if (t.lastExitCandleTime === last.ts) return;
+  t.lastExitCandleTime = last.ts;
+
+  const closes = candles.map(c => c.c);
+  const e9 = ema(closes, 9);
+  const e21 = ema(closes, 21);
+  const r = rsi(closes, 14);
+  const previous = candles.at(-2);
+
+  const adverse = t.side === 'CE'
+    ? last.c < last.o && last.c < e9 &&
+      e9 < e21 && r != null && r < 45
+    : last.c > last.o && last.c > e9 &&
+      e9 > e21 && r != null && r > 55;
+
+  const gain = (t.ltp / t.entry - 1) * 100;
+
+  if (adverse && gain >= CFG.earlyExitMinProfitPct) {
+    t.earlyExitCount = (t.earlyExitCount || 0) + 1;
+  } else {
+    t.earlyExitCount = 0;
+  }
+
+  saveState();
+
+  if (t.earlyExitCount >= CFG.earlyExitConfirmCandles) {
+    closePaperTrade(t.ltp, 'EARLY_EXIT_MOMENTUM_REVERSAL');
+    return;
+  }
 }
 
 /* ---------------- MAIN MARKET CYCLE ---------------- */
 
+let cycleRunning = false;
+
 async function runCycle() {
+  if (cycleRunning) return;
+  cycleRunning = true;
+
   resetDay();
   state.cycleStatus = 'RUNNING';
 
@@ -674,13 +810,14 @@ async function runCycle() {
     state.niftyLtp = quotePrice(quote.data, SPOT_KEY);
 
     const candles5 = completedCandles(
-      await getCandles(SPOT_KEY, 5), 5
+      await getCandles(SPOT_KEY, 5),
+      5
     );
 
+    let indicator;
+
     if (candles5.length < 22) {
-      state.feed = 'connected';
-      state.trend = 'WAIT';
-      state.indicators = {
+      indicator = {
         count: candles5.length,
         required: 22,
         ema9: null,
@@ -688,66 +825,81 @@ async function runCycle() {
         rsi14: null,
         vwap: null,
         vwapSource: 'WAITING FOR CANDLES',
-        status: 'insufficient candles'
+        status: 'insufficient candles',
+        last: candles5.at(-1)?.c ?? null
       };
-      state.scanner = [];
-      state.cycleStatus = 'WAITING_FOR_CANDLES';
-      state.lastUpdate = new Date().toISOString();
-      return;
+
+      state.trend = 'WAIT';
+    } else {
+      indicator = calcIndicators(candles5);
+
+      const futures = await getFuturesData();
+
+      indicator.vwap = futures.vwap;
+      indicator.vwapVolume = futures.volume;
+      indicator.vwapSource = futures.source;
+      indicator.futuresVwap = futures.futuresVwap ?? null;
+      indicator.futuresLtp = futures.futuresLtp ?? null;
+      indicator.futuresBasis = futures.basis ?? null;
+      indicator.vwapError = futures.error ?? null;
+      indicator.trend = trend5(indicator);
+
+      state.trend = indicator.trend;
     }
 
-    const indicator = calcIndicators(candles5);
-
-    // Obtain volume-based futures VWAP.
-    const futures = await getFuturesData();
-
-    indicator.vwap = futures.vwap;
-    indicator.vwapVolume = futures.volume;
-    indicator.vwapSource = futures.source;
-    indicator.futuresVwap = futures.futuresVwap ?? null;
-    indicator.futuresLtp = futures.futuresLtp ?? null;
-    indicator.futuresBasis = futures.basis ?? null;
-    indicator.vwapError = futures.error ?? null;
-
-    indicator.trend = trend5(indicator);
-
     state.indicators = indicator;
-    state.trend = indicator.trend;
     state.feed = 'connected';
     state.error = null;
     state.lastUpdate = new Date().toISOString();
 
+    // Existing trade: monitor it, but still update scanner below only
+    // when no active trade is open.
     if (state.activeTrade) {
+      const activeKey = state.activeTrade.key;
+
       const tq = await api(
-        `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(state.activeTrade.key)}`
+        `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(activeKey)}`
       );
 
-      updatePaperTrade(quotePrice(tq.data, state.activeTrade.key));
-      state.cycleStatus = 'MONITORING_OPEN_PAPER_TRADE';
+      const activePrice = quotePrice(tq.data, activeKey);
+      updatePaperTrade(activePrice);
+
+      if (state.activeTrade) {
+        await checkEarlyExit();
+      }
+
+      state.cycleStatus = state.activeTrade
+        ? 'MONITORING_OPEN_PAPER_TRADE'
+        : 'TRADE_CLOSED';
+
       return;
     }
 
-    if (state.trend === 'WAIT' || state.trend === 'SIDEWAYS') {
-      state.scanner = [];
-      state.cycleStatus = 'WAITING_FOR_VALID_TREND';
-      return;
-    }
-
+    // Always scan options, even when NIFTY trend is WAIT/SIDEWAYS.
     const expiry = await getNearestExpiry();
-    if (!expiry) throw new Error('No upcoming option expiry returned');
+
+    if (!expiry) {
+      state.scanner = [];
+      state.cycleStatus = 'NO_OPTION_EXPIRY';
+      return;
+    }
 
     const chain = await getOptionChain(expiry);
+    const spot = state.niftyLtp || indicator.last;
 
     const [ce, pe] = await Promise.all([
-      scanSide(chain, 'CE', state.niftyLtp || indicator.last),
-      scanSide(chain, 'PE', state.niftyLtp || indicator.last)
+      scanSide(chain, 'CE', spot),
+      scanSide(chain, 'PE', spot)
     ]);
 
     state.scanner = [...ce, ...pe];
 
-    const qualified = state.scanner.find(x => x.decision === 'QUALIFIED');
+    // Entry only when all trend, option, and risk filters pass.
+    const qualified = state.scanner.find(
+      x => x.decision === 'QUALIFIED'
+    );
 
-    if (qualified) {
+    if (qualified && !entryBlocked()) {
       const contracts = await api(
         `https://api.upstox.com/v2/option/contract?instrument_key=${enc(SPOT_KEY)}`
       );
@@ -758,8 +910,11 @@ async function runCycle() {
 
       const lotSize = num(matched?.lot_size);
 
-      if (lotSize) openPaperTrade(qualified, lotSize);
-      else log('Lot size unavailable; entry blocked', 'BLOCK');
+      if (lotSize) {
+        openPaperTrade(qualified, lotSize);
+      } else {
+        log('Lot size unavailable; entry blocked', 'BLOCK');
+      }
     }
 
     state.cycleStatus = 'SCAN_COMPLETE';
@@ -772,6 +927,7 @@ async function runCycle() {
     log(`Cycle error: ${e.message}`, 'ERROR');
   } finally {
     state.lastCycleTime = new Date().toISOString();
+    cycleRunning = false;
   }
 }
 
@@ -812,7 +968,6 @@ app.get('/app', (req, res) => {
     path.join(__dirname, 'NIFTY_Demo_Live_Price_Ready-2.html')
   );
 });
-
 
 app.get('/', (req, res) => {
   res.json({
@@ -862,11 +1017,17 @@ app.get('/api/status', (req, res) => {
 });
 
 app.get('/indicators', (req, res) => {
-  res.json(state.indicators || { status: 'waiting', trend: state.trend });
+  res.json(state.indicators || {
+    status: 'waiting',
+    trend: state.trend
+  });
 });
 
 app.get('/api/indicators', (req, res) => {
-  res.json(state.indicators || { status: 'waiting', trend: state.trend });
+  res.json(state.indicators || {
+    status: 'waiting',
+    trend: state.trend
+  });
 });
 
 app.get('/api/dashboard', (req, res) => res.json(dashboard()));
