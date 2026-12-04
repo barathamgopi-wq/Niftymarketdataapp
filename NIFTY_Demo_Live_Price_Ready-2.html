@@ -1,306 +1,841 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#07111f">
-<title>NIFTY V2 PRO — Paper Dashboard</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NIFTY V2 PRO Paper Scanner</title>
+
 <style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;background:#07111f;color:#e8f0fb;font:14px Arial,sans-serif}
-header{padding:17px 12px;text-align:center;background:#101e32;border-bottom:1px solid #29405d}
-h1{margin:0;color:#60c8ff;font-size:21px}
-header p{margin:7px 0 0;color:#9db1cb;font-size:12px}
-main{max-width:1100px;margin:auto;padding:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.card{background:#101e32;border:1px solid #29405d;border-radius:12px;padding:14px;margin-bottom:12px;min-width:0}
-h2{font-size:15px;color:#83d5ff;margin:0 0 12px}
-.big{font-size:30px;font-weight:bold}
-.small{font-size:12px;color:#9db1cb;line-height:1.5}
-.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #233650}
-.row span:last-child{text-align:right;font-weight:bold;overflow-wrap:anywhere}
-.green{color:#4ade80}
-.red{color:#fb7185}
-.yellow{color:#facc15}
-.blue{color:#7dd3fc}
-.scroll{overflow:auto}
-table{border-collapse:collapse;width:100%;min-width:650px;font-size:12px}
-th,td{text-align:left;padding:9px;border-bottom:1px solid #29405d;white-space:nowrap}
-th{color:#83d5ff}
-button{border:0;border-radius:8px;padding:10px 13px;background:#0284c7;color:white;font-weight:bold}
-.buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.event{padding:8px 0;border-bottom:1px solid #263b55}
-footer{text-align:center;color:#7389a6;padding:16px;font-size:11px}
-@media(max-width:650px){
- .grid{grid-template-columns:1fr}
- h1{font-size:18px}
- .big{font-size:27px}
+:root {
+  --bg:#080d18;
+  --panel:#111a2b;
+  --panel2:#172238;
+  --border:#263650;
+  --text:#e8eef9;
+  --muted:#91a2bd;
+  --green:#20d69b;
+  --red:#ff6175;
+  --yellow:#f6c85f;
+  --blue:#62a8ff;
+}
+
+* {
+  box-sizing:border-box;
+}
+
+body {
+  margin:0;
+  padding:14px;
+  background:var(--bg);
+  color:var(--text);
+  font-family:Arial, sans-serif;
+}
+
+header {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-bottom:16px;
+}
+
+h1 {
+  font-size:22px;
+  margin:0;
+  color:#fff;
+}
+
+.subtitle {
+  color:var(--muted);
+  font-size:12px;
+  margin-top:5px;
+}
+
+.status {
+  padding:8px 12px;
+  border-radius:8px;
+  font-size:12px;
+  background:#263650;
+}
+
+.status.online {
+  color:var(--green);
+}
+
+.status.offline {
+  color:var(--red);
+}
+
+.paper {
+  color:var(--yellow);
+  font-weight:bold;
+  font-size:12px;
+  margin:12px 0;
+}
+
+.grid {
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:12px;
+}
+
+.card {
+  background:var(--panel);
+  border:1px solid var(--border);
+  border-radius:12px;
+  padding:14px;
+  min-width:0;
+}
+
+.card h3 {
+  margin:0 0 12px;
+  font-size:13px;
+  color:var(--muted);
+  font-weight:600;
+}
+
+.value {
+  font-size:23px;
+  font-weight:bold;
+  overflow-wrap:anywhere;
+}
+
+.small {
+  color:var(--muted);
+  font-size:11px;
+  margin-top:7px;
+}
+
+.green {
+  color:var(--green);
+}
+
+.red {
+  color:var(--red);
+}
+
+.yellow {
+  color:var(--yellow);
+}
+
+.blue {
+  color:var(--blue);
+}
+
+.section {
+  margin-top:14px;
+}
+
+.section-title {
+  font-size:16px;
+  margin:0 0 10px;
+}
+
+.panel {
+  background:var(--panel);
+  border:1px solid var(--border);
+  border-radius:12px;
+  padding:14px;
+  margin-top:12px;
+  overflow:hidden;
+}
+
+.table-wrap {
+  overflow-x:auto;
+}
+
+table {
+  width:100%;
+  border-collapse:collapse;
+  min-width:760px;
+  font-size:12px;
+}
+
+th,td {
+  text-align:left;
+  padding:10px 8px;
+  border-bottom:1px solid var(--border);
+  white-space:nowrap;
+}
+
+th {
+  color:var(--muted);
+  font-weight:600;
+}
+
+.badge {
+  display:inline-block;
+  padding:5px 8px;
+  border-radius:6px;
+  font-size:10px;
+  font-weight:bold;
+  background:#263650;
+}
+
+.badge.good {
+  color:var(--green);
+  background:#10372f;
+}
+
+.badge.bad {
+  color:var(--red);
+  background:#401d2a;
+}
+
+.badge.wait {
+  color:var(--yellow);
+  background:#40351b;
+}
+
+.trade-grid {
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:10px;
+}
+
+.trade-item {
+  background:var(--panel2);
+  border-radius:9px;
+  padding:12px;
+}
+
+.trade-item span {
+  display:block;
+  color:var(--muted);
+  font-size:11px;
+  margin-bottom:7px;
+}
+
+.trade-item strong {
+  font-size:16px;
+  overflow-wrap:anywhere;
+}
+
+.empty {
+  color:var(--muted);
+  padding:18px 5px;
+  text-align:center;
+  font-size:13px;
+}
+
+.log {
+  padding:9px 0;
+  border-bottom:1px solid var(--border);
+  font-size:12px;
+  overflow-wrap:anywhere;
+}
+
+.log time {
+  color:var(--muted);
+  margin-right:8px;
+}
+
+.footer {
+  color:var(--muted);
+  text-align:center;
+  font-size:11px;
+  padding:20px 0;
+}
+
+@media(max-width:850px) {
+  .grid {
+    grid-template-columns:repeat(2,1fr);
+  }
+
+  .trade-grid {
+    grid-template-columns:repeat(2,1fr);
+  }
+}
+
+@media(max-width:430px) {
+  body {
+    padding:9px;
+  }
+
+  h1 {
+    font-size:18px;
+  }
+
+  .value {
+    font-size:19px;
+  }
+
+  .card {
+    padding:11px;
+  }
+
+  .trade-item {
+    padding:10px;
+  }
 }
 </style>
 </head>
+
 <body>
 
 <header>
-<h1>📈 NIFTY V2 PRO</h1>
-<p>READ-ONLY MARKET DATA · PAPER TRADING ONLY · REAL ORDERS DISABLED</p>
+  <div>
+    <h1>⚡ NIFTY V2 PRO</h1>
+    <div class="subtitle">Option Chain Scanner · Paper Trading Terminal</div>
+  </div>
+
+  <div id="feedStatus" class="status offline">
+    CONNECTING...
+  </div>
 </header>
 
-<main>
-<section class="card">
- <div class="row"><span>Backend</span><span id="connection" class="yellow">Connecting…</span></div>
- <div class="row"><span>Mode</span><span class="green">PAPER ONLY</span></div>
- <div class="row"><span>Scanner cycle</span><span id="cycle">--</span></div>
- <div class="row"><span>Last update</span><span id="updated">--</span></div>
- <div class="row"><span>Storage</span><span id="storage">--</span></div>
- <div class="row"><span>Error</span><span id="error">None</span></div>
- <div class="buttons"><button id="refresh">Refresh now</button></div>
- <div class="small" id="refreshed">Not refreshed yet</div>
-</section>
+<div class="paper">
+  ● PAPER TRADING ONLY — REAL ORDERS DISABLED
+</div>
+
+<!-- MARKET OVERVIEW -->
 
 <div class="grid">
-<section class="card">
-<h2>📊 NIFTY LIVE</h2>
-<div class="big" id="spot">--</div>
-<div class="row"><span>Trend</span><span id="trend">--</span></div>
-<div class="row"><span>Feed</span><span id="feed">--</span></div>
-<div class="row"><span>Completed candles</span><span id="count">--</span></div>
-<div class="row"><span>Last candle</span><span id="candle">--</span></div>
-</section>
 
-<section class="card">
-<h2>📉 INDICATORS</h2>
-<div class="row"><span>EMA 9</span><span id="ema9">--</span></div>
-<div class="row"><span>EMA 21</span><span id="ema21">--</span></div>
-<div class="row"><span>RSI 14</span><span id="rsi">--</span></div>
-<div class="row"><span>VWAP</span><span id="vwap">--</span></div>
-<div class="row"><span>VWAP volume</span><span id="volume">--</span></div>
-<p class="small" id="indicatorNote">Waiting for completed candles.</p>
-</section>
+  <div class="card">
+    <h3>NIFTY 50 LTP</h3>
+    <div class="value" id="niftyLtp">--</div>
+    <div class="small" id="marketTrend">Trend: WAIT</div>
+  </div>
+
+  <div class="card">
+    <h3>EMA 9</h3>
+    <div class="value blue" id="ema9">--</div>
+    <div class="small">5-minute market indicator</div>
+  </div>
+
+  <div class="card">
+    <h3>EMA 21</h3>
+    <div class="value blue" id="ema21">--</div>
+    <div class="small">5-minute market indicator</div>
+  </div>
+
+  <div class="card">
+    <h3>RSI 14</h3>
+    <div class="value yellow" id="rsi14">--</div>
+    <div class="small">Option RSI shown in scanner</div>
+  </div>
+
 </div>
 
-<section class="card">
-<h2>🔎 CE / PE OPTION SCANNER</h2>
-<div class="small" id="scanNote">Waiting for scan…</div>
-<div class="scroll">
-<table>
-<thead>
-<tr>
-<th>Side</th><th>Strike</th><th>Expiry</th><th>Premium</th>
-<th>Bid</th><th>Ask</th><th>Spread %</th><th>RSI</th>
-<th>EMA slope</th><th>Decision</th><th>Reason</th>
-</tr>
-</thead>
-<tbody id="scanner">
-<tr><td colspan="11">Loading…</td></tr>
-</tbody>
-</table>
-</div>
-</section>
+<!-- MARKET DATA -->
 
-<div class="grid">
-<section class="card">
-<h2>🤖 PAPER TRADE</h2>
-<div id="active">No open paper trade</div>
-<div class="row"><span>Today's trades</span><span id="tradeCount">0</span></div>
-<div class="row"><span>Today's estimated net P&amp;L</span><span id="dayNet">₹0</span></div>
-<div class="row"><span>Losses in a row</span><span id="losses">0</span></div>
-</section>
+<div class="panel">
+  <h2 class="section-title">Market Indicators</h2>
 
-<section class="card">
-<h2>🛡️ RISK SETTINGS</h2>
-<div class="row"><span>Initial stop loss</span><span>−10%</span></div>
-<div class="row"><span>Target</span><span>+20%</span></div>
-<div class="row"><span>Max trades/day</span><span>2</span></div>
-<div class="row"><span>Max consecutive losses</span><span>2</span></div>
-<div class="row"><span>Real orders</span><span class="green">DISABLED</span></div>
-</section>
+  <div class="trade-grid">
+
+    <div class="trade-item">
+      <span>NIFTY VWAP</span>
+      <strong id="niftyVwap">--</strong>
+    </div>
+
+    <div class="trade-item">
+      <span>VWAP Volume</span>
+      <strong id="niftyVwapVolume">--</strong>
+    </div>
+
+    <div class="trade-item">
+      <span>Completed Candles</span>
+      <strong id="candleCount">--</strong>
+    </div>
+
+    <div class="trade-item">
+      <span>Last Update</span>
+      <strong id="lastUpdate">--</strong>
+    </div>
+
+  </div>
 </div>
 
-<section class="card">
-<h2>📜 PAPER TRADE HISTORY</h2>
-<div class="scroll">
-<table>
-<thead>
-<tr>
-<th>Entry time</th><th>Side</th><th>Strike</th><th>Qty</th>
-<th>Entry</th><th>Exit</th><th>Net P&amp;L (est.)</th>
-<th>Status</th><th>Reason</th>
-</tr>
-</thead>
-<tbody id="history">
-<tr><td colspan="9">No records yet</td></tr>
-</tbody>
-</table>
+<!-- DAILY SUMMARY -->
+
+<div class="section">
+  <h2 class="section-title">Daily Paper Trading Summary</h2>
+
+  <div class="grid">
+
+    <div class="card">
+      <h3>Trades Today</h3>
+      <div class="value" id="dayTrades">0</div>
+    </div>
+
+    <div class="card">
+      <h3>Consecutive Losses</h3>
+      <div class="value red" id="dayLosses">0</div>
+    </div>
+
+    <div class="card">
+      <h3>Net P&L</h3>
+      <div class="value" id="dayNet">₹0</div>
+    </div>
+
+    <div class="card">
+      <h3>Scanner Status</h3>
+      <div class="value yellow" id="cycleStatus">--</div>
+    </div>
+
+  </div>
 </div>
-</section>
 
-<section class="card">
-<h2>🖥️ BACKEND LOGS</h2>
-<div id="logs" class="small">Loading…</div>
-</section>
+<!-- OPTION SCANNER -->
 
-<section class="card">
-<h2>⚠️ IMPORTANT</h2>
-<p class="small">
-Paper simulation only. No real orders are placed.
-VWAP is unavailable if candle volume is zero.
-Option quotes and lot size must be validated.
-Estimated charges are illustrative, not actual brokerage/tax calculations.
-</p>
-</section>
+<div class="panel section">
+  <h2 class="section-title">🔍 Option Chain Scanner</h2>
 
-<footer>Bharatham Gopi · NIFTY V2 PRO · PAPER ONLY</footer>
-</main>
+  <div class="small">
+    CE / PE · Completed 1-minute option candles · Entry conditions
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Side</th>
+          <th>Strike</th>
+          <th>LTP</th>
+          <th>Bid</th>
+          <th>Ask</th>
+          <th>Spread %</th>
+          <th>EMA 9</th>
+          <th>EMA 21</th>
+          <th>RSI</th>
+          <th>VWAP</th>
+          <th>Volume</th>
+          <th>Breakout</th>
+          <th>Decision</th>
+        </tr>
+      </thead>
+
+      <tbody id="scannerBody">
+        <tr>
+          <td colspan="13" class="empty">
+            Waiting for scanner data...
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ACTIVE TRADE -->
+
+<div class="panel section">
+  <h2 class="section-title">📈 Active Paper Trade</h2>
+
+  <div id="activeTradeContent" class="empty">
+    No active paper trade
+  </div>
+</div>
+
+<!-- TRADE HISTORY -->
+
+<div class="panel section">
+  <h2 class="section-title">📚 Trade History</h2>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Side</th>
+          <th>Strike</th>
+          <th>Entry</th>
+          <th>Exit</th>
+          <th>Quantity</th>
+          <th>Gross P&L</th>
+          <th>Charges</th>
+          <th>Net P&L</th>
+          <th>Exit Reason</th>
+        </tr>
+      </thead>
+
+      <tbody id="historyBody">
+        <tr>
+          <td colspan="10" class="empty">
+            No closed trades yet
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- LOGS -->
+
+<div class="panel section">
+  <h2 class="section-title">System Activity Logs</h2>
+  <div id="logs">
+    <div class="empty">Waiting for system logs...</div>
+  </div>
+</div>
+
+<div class="footer">
+  NIFTY V2 PRO · READ-ONLY DATA · PAPER SIMULATION ONLY
+  <br>
+  No real orders are placed by this dashboard.
+</div>
 
 <script>
 'use strict';
 
-const $ = id => document.getElementById(id);
+const API_URL = '/api/dashboard';
 
-const fmt = x =>
- x == null || !Number.isFinite(Number(x))
- ? '--'
- : Number(x).toLocaleString('en-IN',{maximumFractionDigits:2});
-
-const money = x => x == null ? '--' : '₹' + fmt(x);
-
-const date = x =>
- x ? new Date(x).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}) : '--';
-
-async function get(url){
- const r = await fetch(url + '?_=' + Date.now(), {cache:'no-store'});
- if(!r.ok) throw Error(url + ' HTTP ' + r.status);
- return r.json();
+function byId(id) {
+  return document.getElementById(id);
 }
 
-function td(tr,value){
- const e = document.createElement('td');
- e.textContent = value == null ? '--' : String(value);
- tr.appendChild(e);
-}
-
-async function refresh(){
- try{
-  const d = await get('/api/dashboard');
-
-  $('connection').textContent =
-   d.feed === 'connected' ? 'CONNECTED' : 'CHECK FEED';
-
-  $('connection').className =
-   d.feed === 'connected' ? 'green' : 'yellow';
-
-  $('cycle').textContent = d.cycleStatus || '--';
-  $('updated').textContent = date(d.lastUpdate);
-
-  $('storage').textContent = d.storageReady ? 'READY' : 'NOT READY';
-  $('storage').className = d.storageReady ? 'green' : 'red';
-
-  $('error').textContent = d.error || d.storageError || 'None';
-
-  $('spot').textContent = fmt(d.niftyLtp);
-  $('trend').textContent = d.trend || 'WAIT';
-
-  $('trend').className =
-   d.trend === 'BULLISH' ? 'green' :
-   d.trend === 'BEARISH' ? 'red' : 'yellow';
-
-  $('feed').textContent = d.feed || '--';
-
-  const i = d.indicators || {};
-
-  $('ema9').textContent = fmt(i.ema9);
-  $('ema21').textContent = fmt(i.ema21);
-  $('rsi').textContent = fmt(i.rsi14);
-  $('vwap').textContent = fmt(i.vwap);
-  $('volume').textContent = fmt(i.vwapVolume);
-  $('count').textContent = i.count ?? '--';
-  $('candle').textContent = date(i.candle?.ts);
-
-  $('indicatorNote').textContent =
-   i.vwap == null
-   ? 'VWAP unavailable: candle volume is zero or missing.'
-   : 'Indicators calculated from completed 5-minute candles.';
-
-  const rows = $('scanner');
-  rows.replaceChildren();
-
-  (d.scanner || []).forEach(x=>{
-   const tr = document.createElement('tr');
-
-   [
-    x.side,x.strike,x.expiry,money(x.ltp),
-    fmt(x.bid),fmt(x.ask),fmt(x.spreadPct),
-    fmt(x.rsi14),x.emaSlope,x.decision,x.reason
-   ].forEach(v=>td(tr,v));
-
-   rows.appendChild(tr);
-  });
-
-  if(!rows.children.length){
-   const tr = document.createElement('tr');
-   td(tr,'No candidates: trend/expiry/data may be unavailable');
-   rows.appendChild(tr);
+function fmt(value, digits = 2) {
+  if (value === null || value === undefined || value === '') {
+    return '--';
   }
 
-  $('scanNote').textContent =
-   'Both CE and PE sides are checked when a valid trend is available.';
+  const n = Number(value);
 
-  const a = d.activeTrade;
-
-  $('active').textContent = a
-   ? `${a.side} ${a.strike} · Entry ${money(a.entry)} · LTP ${money(a.ltp)} · SL ${money(a.sl)} · Target ${money(a.target)} · Qty ${a.qty}`
-   : 'No open paper trade';
-
-  $('tradeCount').textContent = d.day?.count ?? 0;
-  $('dayNet').textContent = money(d.day?.net ?? 0);
-  $('losses').textContent = d.day?.losses ?? 0;
-
-  const hist = $('history');
-  hist.replaceChildren();
-
-  (d.trades || []).forEach(t=>{
-   const tr = document.createElement('tr');
-
-   [
-    date(t.entryTime),t.side,t.strike,t.qty,
-    money(t.entry),money(t.exit),money(t.net),
-    t.status,t.exitReason
-   ].forEach(v=>td(tr,v));
-
-   hist.appendChild(tr);
-  });
-
-  if(!hist.children.length){
-   const tr = document.createElement('tr');
-   td(tr,'No closed paper trades yet');
-   hist.appendChild(tr);
-  }
-
-  const logs = $('logs');
-  logs.replaceChildren();
-
-  (d.logs || []).slice(0,20).forEach(x=>{
-   const div = document.createElement('div');
-   div.className = 'event';
-   div.textContent =
-    `${date(x.time)} · ${x.type || 'INFO'} · ${x.message}`;
-   logs.appendChild(div);
-  });
-
-  $('refreshed').textContent =
-   'Dashboard refreshed: ' + date(new Date().toISOString());
-
- }catch(e){
-  $('connection').textContent = 'ERROR';
-  $('connection').className = 'red';
-  $('error').textContent = e.message;
- }
+  return Number.isFinite(n)
+    ? n.toLocaleString('en-IN', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      })
+    : '--';
 }
 
-$('refresh').addEventListener('click',refresh);
-refresh();
-setInterval(refresh,5000);
+function money(value) {
+  if (value === null || value === undefined) return '--';
+
+  const n = Number(value);
+
+  if (!Number.isFinite(n)) return '--';
+
+  return '₹' + n.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function safe(value) {
+  return String(value ?? '--').replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[char]);
+}
+
+function time(value) {
+  if (!value) return '--';
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return safe(value);
+
+  return date.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
+function setValue(id, value) {
+  byId(id).textContent = value;
+}
+
+function pnlClass(value) {
+  return Number(value) >= 0 ? 'green' : 'red';
+}
+
+function updateMarket(d) {
+  setValue('niftyLtp', fmt(d.niftyLtp));
+  setValue('marketTrend', 'Trend: ' + (d.trend || 'WAIT'));
+
+  const ind = d.indicators || {};
+
+  setValue('ema9', fmt(ind.ema9));
+  setValue('ema21', fmt(ind.ema21));
+  setValue('rsi14', fmt(ind.rsi14));
+
+  setValue('niftyVwap', fmt(ind.vwap));
+  setValue('niftyVwapVolume', fmt(ind.vwapVolume, 0));
+  setValue('candleCount', fmt(ind.count, 0));
+
+  setValue('lastUpdate', time(d.lastUpdate));
+
+  const status = byId('feedStatus');
+
+  if (d.feed === 'connected') {
+    status.textContent = '● LIVE DATA CONNECTED';
+    status.className = 'status online';
+  } else {
+    status.textContent = '● ' + (d.feed || 'OFFLINE').toUpperCase();
+    status.className = 'status offline';
+  }
+}
+
+function updateDaily(d) {
+  const day = d.day || {};
+
+  setValue('dayTrades', day.count ?? 0);
+  setValue('dayLosses', day.losses ?? 0);
+
+  const net = Number(day.net || 0);
+
+  byId('dayNet').textContent = money(net);
+  byId('dayNet').className = 'value ' + pnlClass(net);
+
+  setValue('cycleStatus', d.cycleStatus || '--');
+}
+
+function updateScanner(d) {
+  const body = byId('scannerBody');
+  const rows = Array.isArray(d.scanner) ? d.scanner : [];
+
+  if (!rows.length) {
+    body.innerHTML = `
+      <tr>
+        <td colspan="13" class="empty">
+          No option candidates available
+        </td>
+      </tr>`;
+    return;
+  }
+
+  body.innerHTML = rows.map(x => {
+    const decision = x.decision || 'WAIT';
+
+    const badge = decision === 'QUALIFIED'
+      ? 'good'
+      : decision === 'WAIT'
+        ? 'wait'
+        : 'bad';
+
+    return `
+      <tr>
+        <td class="${x.side === 'CE' ? 'green' : 'red'}">
+          <b>${safe(x.side)}</b>
+        </td>
+        <td>${fmt(x.strike, 0)}</td>
+        <td>${fmt(x.ltp)}</td>
+        <td>${fmt(x.bid)}</td>
+        <td>${fmt(x.ask)}</td>
+        <td>${fmt(x.spreadPct)}%</td>
+        <td>${fmt(x.ema9)}</td>
+        <td>${fmt(x.ema21)}</td>
+        <td>${fmt(x.rsi14)}</td>
+        <td>${fmt(x.vwap)}</td>
+        <td>${fmt(x.candleVolume, 0)}</td>
+        <td>${x.breakout ? 'YES' : 'NO'}</td>
+        <td>
+          <span class="badge ${badge}">
+            ${safe(decision)}
+          </span>
+          <div class="small">${safe(x.reason)}</div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function updateActiveTrade(d) {
+  const trade = d.activeTrade;
+  const box = byId('activeTradeContent');
+
+  if (!trade) {
+    box.innerHTML = '<div class="empty">No active paper trade</div>';
+    return;
+  }
+
+  const ltp = Number(trade.ltp || 0);
+  const entry = Number(trade.entry || 0);
+  const qty = Number(trade.qty || 0);
+
+  const gross = (ltp - entry) * qty;
+  const net = gross - Number(trade.charges || 0);
+  const gain = entry > 0 ? ((ltp / entry) - 1) * 100 : 0;
+
+  box.innerHTML = `
+    <div class="paper">
+      ● OPEN PAPER POSITION — REAL ORDERS DISABLED
+    </div>
+
+    <div class="trade-grid">
+
+      <div class="trade-item">
+        <span>Option Contract</span>
+        <strong>${safe(trade.side)} ${fmt(trade.strike, 0)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Entry Price</span>
+        <strong>${money(entry)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Current LTP</span>
+        <strong>${money(ltp)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Quantity</span>
+        <strong>${fmt(qty, 0)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Investment</span>
+        <strong>${money(trade.investment)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Initial Stop Loss</span>
+        <strong class="red">${money(trade.initialSL)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Current Trailing SL</span>
+        <strong class="red">${money(trade.sl)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Target</span>
+        <strong class="green">${money(trade.target)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Peak Price</span>
+        <strong>${money(trade.peak)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Gain %</span>
+        <strong class="${pnlClass(gain)}">${fmt(gain)}%</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Gross P&L</span>
+        <strong class="${pnlClass(gross)}">${money(gross)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Net P&L (estimated)</span>
+        <strong class="${pnlClass(net)}">${money(net)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Estimated Charges</span>
+        <strong>${money(trade.charges)}</strong>
+      </div>
+
+      <div class="trade-item">
+        <span>Entry Time</span>
+        <strong>${time(trade.entryTime)}</strong>
+      </div>
+
+    </div>
+
+    <div class="small">
+      Entry reason: ${safe(trade.reason)}
+    </div>
+
+    <h3>Trailing SL Events</h3>
+
+    ${
+      (trade.trailEvents || []).length
+        ? trade.trailEvents.slice(0, 10).map(event => `
+            <div class="log">
+              <time>${time(event.time)}</time>
+              SL: ${money(event.oldSL)}
+              → ${money(event.newSL)}
+              | Gain: ${fmt(event.gainPct)}%
+            </div>
+          `).join('')
+        : '<div class="small">No trailing SL movement yet</div>'
+    }
+  `;
+}
+
+function updateHistory(d) {
+  const body = byId('historyBody');
+  const trades = Array.isArray(d.trades) ? d.trades : [];
+
+  if (!trades.length) {
+    body.innerHTML = `
+      <tr>
+        <td colspan="10" class="empty">No closed trades yet</td>
+      </tr>`;
+    return;
+  }
+
+  body.innerHTML = trades.slice(0, 50).map(t => `
+    <tr>
+      <td>${time(t.exitTime || t.entryTime)}</td>
+      <td class="${t.side === 'CE' ? 'green' : 'red'}">
+        ${safe(t.side)}
+      </td>
+      <td>${fmt(t.strike, 0)}</td>
+      <td>${money(t.entry)}</td>
+      <td>${money(t.exit)}</td>
+      <td>${fmt(t.qty, 0)}</td>
+      <td class="${pnlClass(t.gross)}">${money(t.gross)}</td>
+      <td>${money(t.charges)}</td>
+      <td class="${pnlClass(t.net)}">${money(t.net)}</td>
+      <td>${safe(t.exitReason)}</td>
+    </tr>
+  `).join('');
+}
+
+function updateLogs(d) {
+  const box = byId('logs');
+  const logs = Array.isArray(d.logs) ? d.logs : [];
+
+  if (!logs.length) {
+    box.innerHTML = '<div class="empty">No system logs</div>';
+    return;
+  }
+
+  box.innerHTML = logs.slice(0, 30).map(item => `
+    <div class="log">
+      <time>${time(item.time)}</time>
+      <b>${safe(item.type)}</b>
+      — ${safe(item.message)}
+    </div>
+  `).join('');
+}
+
+async function refreshDashboard() {
+  try {
+    const response = await fetch(API_URL, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+
+    if (!response.ok) {
+      throw new Error('Dashboard API HTTP ' + response.status);
+    }
+
+    const d = await response.json();
+
+    updateMarket(d);
+    updateDaily(d);
+    updateScanner(d);
+    updateActiveTrade(d);
+    updateHistory(d);
+    updateLogs(d);
+
+  } catch (error) {
+    const status = byId('feedStatus');
+    status.textContent = '● CONNECTION ERROR';
+    status.className = 'status offline';
+
+    setValue('cycleStatus', 'API ERROR');
+
+    console.error('Dashboard error:', error);
+  }
+}
+
+refreshDashboard();
+setInterval(refreshDashboard, 5000);
 </script>
 
 </body>
