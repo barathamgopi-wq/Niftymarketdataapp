@@ -349,6 +349,14 @@ function quotePrice(data, key) {
   return num(quote?.last_price ?? quote?.ltp);
 }
 
+async function getLtp(key) {
+  const json = await api(
+    `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(key)}`
+  );
+
+  return quotePrice(json.data, key);
+}
+
 async function getNearestExpiry() {
   const json = await api(
     `https://api.upstox.com/v2/option/contract?instrument_key=${enc(SPOT_KEY)}`
@@ -404,11 +412,15 @@ function makeCandidate(row, side, spot) {
     oi: num(market.oi) || 0,
     spot,
     decision: 'WAIT',
-    reason: 'Waiting for completed option candles'
+    reason: 'Checking completed option candles'
   };
 }
 
 /* ---------------- OPTION ANALYSIS ---------------- */
+
+// No arbitrary 22-candle gate.
+// EMA21 needs 21 closes; RSI14 needs 15 closes.
+// Breakout also needs a previous completed candle.
 
 async function getOptionAnalysis(key, side) {
   const candles = completedCandles(
@@ -416,11 +428,11 @@ async function getOptionAnalysis(key, side) {
     1
   );
 
-  if (candles.length < 22) {
+  if (candles.length < 21) {
     return {
       ready: false,
       count: candles.length,
-      reason: 'Need at least 22 completed 1-minute candles'
+      reason: `Need 21 completed 1-minute candles for EMA21 (currently ${candles.length})`
     };
   }
 
@@ -428,7 +440,18 @@ async function getOptionAnalysis(key, side) {
   const last = candles.at(-1);
   const previous = candles.at(-2);
 
-  const previousEma9 = ema(candles.slice(0, -1).map(c => c.c), 9);
+  if (!previous) {
+    return {
+      ready: false,
+      count: candles.length,
+      reason: 'Need previous completed candle for breakout'
+    };
+  }
+
+  const previousEma9 = ema(
+    candles.slice(0, -1).map(c => c.c),
+    9
+  );
 
   const emaSlope =
     analysis.ema9 > previousEma9 ? 'UP' :
@@ -536,7 +559,8 @@ async function scanSide(chain, side, spot) {
         spreadOK
       ) {
         candidate.decision = 'QUALIFIED';
-        candidate.reason = 'Option EMA + RSI + VWAP + volume + breakout passed';
+        candidate.reason =
+          'Option EMA + RSI + VWAP + volume + breakout + spread passed';
       }
     } catch (error) {
       reasons.push(`Option API issue: ${error.message}`);
@@ -547,6 +571,7 @@ async function scanSide(chain, side, spot) {
     }
 
     output.push(candidate);
+
     if (output.length >= CFG.maxCandidatesPerSide) break;
   }
 
@@ -611,7 +636,7 @@ function openPaperTrade(candidate, lotSize) {
     net: -CFG.estimatedCharges,
     trailEvents: [],
     status: 'OPEN',
-    reason: 'Completed 1m option indicators confirmed'
+    reason: 'All completed 1m option entry conditions confirmed'
   };
 
   state.day.count++;
@@ -721,7 +746,7 @@ async function checkEarlyExit() {
     1
   );
 
-  if (candles.length < 22) return;
+  if (candles.length < 21) return;
 
   const last = candles.at(-1);
 
@@ -763,30 +788,18 @@ async function runCycle() {
   cycleRunning = true;
   resetDay();
   state.cycleStatus = 'RUNNING';
+  state.lastCycleTime = new Date().toISOString();
 
   try {
-    const quote = await api(
-      `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(SPOT_KEY)}`
-    );
-
-    state.niftyLtp = quotePrice(quote.data, SPOT_KEY);
+    state.niftyLtp = await getLtp(SPOT_KEY);
 
     const candles5 = completedCandles(
       await getCandles(SPOT_KEY, 5),
       5
     );
 
-    if (candles5.length >= 22) {
-      state.indicators = calcIndicators(candles5);
-      state.trend = trend5(state.indicators);
-    } else {
-      state.indicators = {
-        count: candles5.length,
-        required: 22,
-        status: 'Waiting for completed 5-minute candles'
-      };
-      state.trend = 'WAIT';
-    }
+    state.indicators = calcIndicators(candles5);
+    state.trend = trend5(state.indicators);
 
     state.feed = 'connected';
     state.error = null;
@@ -794,12 +807,7 @@ async function runCycle() {
 
     if (state.activeTrade) {
       const activeKey = state.activeTrade.key;
-
-      const activeQuote = await api(
-        `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(activeKey)}`
-      );
-
-      const activePrice = quotePrice(activeQuote.data, activeKey);
+      const activePrice = await getLtp(activeKey);
 
       updatePaperTrade(activePrice);
 
@@ -811,6 +819,14 @@ async function runCycle() {
         ? 'MONITORING_OPEN_PAPER_TRADE'
         : 'TRADE_CLOSED';
 
+      return;
+    }
+
+    const blocked = entryBlocked();
+
+    if (blocked) {
+      state.cycleStatus = `ENTRY_BLOCKED: ${blocked}`;
+      state.scanner = [];
       return;
     }
 
@@ -831,4 +847,160 @@ async function runCycle() {
 
     const [ce, pe] = await Promise.all([
       scanSide(chain, 'CE', spot),
-      scanSide(chain, 'PE', s
+      scanSide(chain, 'PE', spot)
+    ]);
+
+    state.scanner = [...ce, ...pe]
+      .sort((a, b) =>
+        (a.spreadPct ?? 999) - (b.spreadPct ?? 999)
+      );
+
+    const qualified = state.scanner.find(
+      x => x.decision === 'QUALIFIED'
+    );
+
+    if (qualified) {
+      const row = chain.find(
+        x => Number(x.strike_price) === qualified.strike
+      );
+
+      const option = qualified.side === 'CE'
+        ? row?.call_options
+        : row?.put_options;
+
+      const lotSize =
+        num(option?.market_data?.lot_size) ||
+        num(option?.lot_size) ||
+        num(row?.lot_size);
+
+      if (lotSize) {
+        openPaperTrade(qualified, lotSize);
+      } else {
+        qualified.decision = 'WAIT';
+        qualified.reason += '; verified lot size missing';
+        log('Qualified contract has no verified lot size; no paper entry', 'BLOCK');
+      }
+    }
+
+    state.cycleStatus = state.activeTrade
+      ? 'PAPER_ENTRY_OPEN'
+      : qualified
+        ? 'QUALIFIED_BUT_LOT_SIZE_MISSING'
+        : 'SCANNING_OPTIONS';
+
+  } catch (error) {
+    state.error = error.message;
+    state.feed = TOKEN ? 'error' : 'token_missing';
+    state.cycleStatus = 'ERROR';
+    log(error.message, 'ERROR');
+
+  } finally {
+    state.lastCycleTime = new Date().toISOString();
+    cycleRunning = false;
+  }
+}
+
+/* ---------------- DASHBOARD API ---------------- */
+
+function dashboard() {
+  return {
+    app: 'NIFTY V2 PRO Paper Scanner',
+    mode: 'READ_ONLY_DATA / PAPER_TRADING',
+    realOrders: false,
+    feed: state.feed,
+    lastUpdate: state.lastUpdate,
+    lastCycleTime: state.lastCycleTime,
+    niftyLtp: state.niftyLtp,
+    trend: state.trend,
+    indicators: state.indicators,
+    scanner: state.scanner,
+    activeTrade: state.activeTrade,
+    trades: state.trades,
+    day: state.day,
+    config: CFG,
+    logs: state.logs,
+    error: state.error,
+    storageReady: state.storageReady,
+    storageError: state.storageError,
+    cycleStatus: state.cycleStatus
+  };
+}
+
+app.get('/', (req, res) => {
+  res.sendFile(
+    path.join(__dirname, 'NIFTY_Demo_Live_Price_Ready-2.html'),
+    error => {
+      if (error) {
+        res.status(200).send(
+          'NIFTY V2 PRO backend running. Open /api/dashboard for JSON status.'
+        );
+      }
+    }
+  );
+});
+
+app.get('/health', (req, res) => {
+  res.json({
+    app: 'NIFTY V2 PRO Paper Scanner',
+    status: 'running',
+    feed: state.feed,
+    realOrders: false,
+    storageReady: state.storageReady
+  });
+});
+
+app.get('/status', (req, res) => {
+  res.json({
+    status: 'running',
+    feed: state.feed,
+    realOrders: false,
+    lastUpdate: state.lastUpdate,
+    error: state.error,
+    cycleStatus: state.cycleStatus
+  });
+});
+
+app.get('/api/dashboard', (req, res) => {
+  res.json(dashboard());
+});
+
+app.get('/dashboard', (req, res) => {
+  res.json(dashboard());
+});
+
+app.get('/config', (req, res) => {
+  res.json({
+    tokenConfigured: !!TOKEN,
+    demoTrading: true,
+    realOrders: false,
+    ...CFG
+  });
+});
+
+app.get('/nifty', (req, res) => {
+  res.json({
+    ltp: state.niftyLtp,
+    trend: state.trend,
+    feed: state.feed,
+    lastUpdate: state.lastUpdate
+  });
+});
+
+app.get('/indicators', (req, res) => {
+  res.json(state.indicators || {});
+});
+
+/* ---------------- START SERVER ---------------- */
+
+loadState();
+resetDay();
+
+app.listen(PORT, () => {
+  log(`Server listening on ${PORT}`);
+  console.log(
+    `NIFTY V2 PRO listening on ${PORT}; PAPER ONLY; REAL ORDERS DISABLED`
+  );
+
+  runCycle();
+  setInterval(runCycle, CFG.pollMs);
+});
