@@ -438,10 +438,39 @@ function normalizeCandles(raw) {
 }
 
 async function combinedCandles(key, interval = '1') {
-  const [historical, intraday] = await Promise.all([
-    getCandles(key, interval).catch(() => []),
-    getIntradayCandles(key, interval).catch(() => [])
+  const results = await Promise.allSettled([
+    getCandles(key, interval),
+    getIntradayCandles(key, interval)
   ]);
+
+  const historical =
+    results[0].status === 'fulfilled'
+      ? results[0].value
+      : [];
+
+  const intraday =
+    results[1].status === 'fulfilled'
+      ? results[1].value
+      : [];
+
+  if (results[0].status === 'rejected') {
+    log(
+      `Historical Candle API: ${results[0].reason.message}`,
+      'ERROR'
+    );
+  }
+
+  if (results[1].status === 'rejected') {
+    log(
+      `Intraday Candle API: ${results[1].reason.message}`,
+      'ERROR'
+    );
+  }
+
+  log(
+    `Candle Debug: ${key} | Historical: ${historical.length} | Intraday: ${intraday.length}`,
+    'INFO'
+  );
 
   return normalizeCandles([
     ...historical,
