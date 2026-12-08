@@ -7,7 +7,8 @@
   FUTURES 5-MINUTE EMA / RSI / VWAP
   OPTION 1-MINUTE CONFIRMATION
   PAPER TRADING ONLY - REAL ORDERS HARD DISABLED
-  Node.js 18+ required
+
+  Node.js 18+ recommended (built-in fetch required).
 */
 
 const express = require('express');
@@ -32,7 +33,8 @@ const SPOT_KEY = 'NSE_INDEX|Nifty 50';
 const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || '/data';
 const SAVE_FILE = path.join(DATA_DIR, 'nifty-v2-paper.json');
 
-// Real orders are permanently disabled.
+// This is intentionally a constant, not an environment setting.
+// No order-placement endpoint or order API call exists in this program.
 const REAL_ORDERS = false;
 
 const CFG = Object.freeze({
@@ -47,6 +49,7 @@ const CFG = Object.freeze({
   maxLossesInRow: 2,
   cooldownMin: 15,
 
+  // Profit-lock stages.
   trailStages: [
     { gain: 5, lock: 1 },
     { gain: 8, lock: 3 },
@@ -55,7 +58,6 @@ const CFG = Object.freeze({
     { gain: 15, lock: 10 },
     { gain: 18, lock: 13 }
   ],
-
   peakTrailStartPct: 8,
   peakTrailKeepPct: 0.96,
 
@@ -100,22 +102,13 @@ let state = {
 let cycleRunning = false;
 let lastBlockMessage = '';
 
-let futuresCache = {
-  instrument: null,
-  updatedAt: 0
-};
-
-let contractCache = {
-  expiry: null,
-  map: new Map(),
-  updatedAt: 0
-};
+let futuresCache = { instrument: null, updatedAt: 0 };
+let contractCache = { expiry: null, map: new Map(), updatedAt: 0 };
 
 // ---------------- BASIC HELPERS ----------------
 
 function log(message, type = 'INFO') {
   const msg = String(message);
-
   if (type === 'BLOCK' && msg === lastBlockMessage) return;
   if (type === 'BLOCK') lastBlockMessage = msg;
 
@@ -124,7 +117,6 @@ function log(message, type = 'INFO') {
     type,
     message: msg
   });
-
   state.logs = state.logs.slice(0, 150);
 }
 
@@ -144,28 +136,20 @@ function istParts() {
   }).formatToParts(new Date());
 
   const get = key => parts.find(x => x.type === key)?.value;
-
   return {
     day: get('weekday'),
-    minutes:
-      Number(get('hour')) * 60 +
-      Number(get('minute'))
+    minutes: Number(get('hour')) * 60 + Number(get('minute'))
   };
 }
 
 function entryTimeAllowed() {
   const t = istParts();
-
   return !['Sat', 'Sun'].includes(t.day) &&
-    t.minutes >= 570 &&
-    t.minutes < 915;
+    t.minutes >= 570 && t.minutes < 915;
 }
 
 function num(value) {
-  if (value === null || value === undefined || value === '') {
-    return null;
-  }
-
+  if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
@@ -179,10 +163,7 @@ function enc(value) {
 }
 
 function headers() {
-  if (!TOKEN) {
-    throw new Error('UPSTOX_ACCESS_TOKEN is missing');
-  }
-
+  if (!TOKEN) throw new Error('UPSTOX_ACCESS_TOKEN is missing');
   return {
     Authorization: `Bearer ${TOKEN}`,
     Accept: 'application/json'
@@ -191,11 +172,7 @@ function headers() {
 
 async function api(url) {
   const controller = new AbortController();
-
-  const timer = setTimeout(
-    () => controller.abort(),
-    CFG.apiTimeoutMs
-  );
+  const timer = setTimeout(() => controller.abort(), CFG.apiTimeoutMs);
 
   try {
     const response = await fetch(url, {
@@ -210,9 +187,7 @@ async function api(url) {
     try {
       json = JSON.parse(body);
     } catch {
-      throw new Error(
-        `Upstox non-JSON response HTTP ${response.status}`
-      );
+      throw new Error(`Upstox non-JSON response HTTP ${response.status}`);
     }
 
     if (!response.ok || json.status === 'error') {
@@ -222,18 +197,12 @@ async function api(url) {
         `Upstox HTTP ${response.status}`
       );
     }
-
     return json;
-
   } catch (error) {
     if (error.name === 'AbortError') {
-      throw new Error(
-        `Upstox API timeout after ${CFG.apiTimeoutMs}ms`
-      );
+      throw new Error(`Upstox API timeout after ${CFG.apiTimeoutMs}ms`);
     }
-
     throw error;
-
   } finally {
     clearTimeout(timer);
   }
@@ -243,13 +212,9 @@ async function api(url) {
 
 function expiryDateFromInstrument(value) {
   if (value === null || value === undefined) return null;
-
   let date;
 
-  if (
-    typeof value === 'number' ||
-    /^\d{10,13}$/.test(String(value))
-  ) {
+  if (typeof value === 'number' || /^\d{10,13}$/.test(String(value))) {
     const n = Number(value);
     date = new Date(n < 1e12 ? n * 1000 : n);
   } else {
@@ -257,7 +222,6 @@ function expiryDateFromInstrument(value) {
   }
 
   if (!Number.isFinite(date.getTime())) return null;
-
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata'
   }).format(date);
@@ -265,11 +229,8 @@ function expiryDateFromInstrument(value) {
 
 async function getNiftyFuture() {
   const now = Date.now();
-
-  if (
-    futuresCache.instrument &&
-    now - futuresCache.updatedAt < CFG.futuresCacheMs
-  ) {
+  if (futuresCache.instrument &&
+      now - futuresCache.updatedAt < CFG.futuresCacheMs) {
     return futuresCache.instrument;
   }
 
@@ -288,43 +249,30 @@ async function getNiftyFuture() {
   );
 
   const today = dayKey();
-
   const matches = (json.data || []).filter(item => {
-    const symbol = String(
-      item.trading_symbol || ''
-    ).toUpperCase();
-
+    const symbol = String(item.trading_symbol || '').toUpperCase();
     const underlying = String(
       item.underlying_symbol || item.name || ''
     ).toUpperCase();
-
     const expiry = expiryDateFromInstrument(item.expiry);
 
     return Boolean(
       item.instrument_key &&
       item.segment === 'NSE_FO' &&
       item.instrument_type === 'FUT' &&
-      (
-        underlying.includes('NIFTY') ||
-        symbol.startsWith('NIFTY')
-      ) &&
-      expiry &&
-      expiry >= today
+      (underlying.includes('NIFTY') || symbol.startsWith('NIFTY')) &&
+      expiry && expiry >= today
     );
-
   }).sort((a, b) =>
     expiryDateFromInstrument(a.expiry)
       .localeCompare(expiryDateFromInstrument(b.expiry))
   );
 
   if (!matches.length) {
-    throw new Error(
-      'NIFTY Futures contract not found in Upstox search'
-    );
+    throw new Error('NIFTY Futures contract not found in Upstox search');
   }
 
   const item = matches[0];
-
   const instrument = {
     instrumentKey: item.instrument_key,
     tradingSymbol: item.trading_symbol,
@@ -334,178 +282,117 @@ async function getNiftyFuture() {
     instrumentType: item.instrument_type
   };
 
-  futuresCache = {
-    instrument,
-    updatedAt: now
-  };
-
+  futuresCache = { instrument, updatedAt: now };
   log(
     `NIFTY FUTURES FOUND: ${instrument.tradingSymbol} | ${instrument.instrumentKey} | ${instrument.expiry}`
   );
-
   return instrument;
-}// ---------------- UPSTOX MARKET DATA ----------------
+}// ---------------- CANDLES AND INDICATORS ----------------
 
-async function getQuotes(instrumentKeys) {
-  const unique = [...new Set(instrumentKeys.filter(Boolean))];
-
-  if (!unique.length) return {};
-
-  const params = new URLSearchParams({
-    instrument_key: unique.join(',')
-  });
-
-  const json = await api(
-    `https://api.upstox.com/v2/market-quote/ltp?${params}`
-  );
-
-  return json.data || {};
+function dateDaysAgo(days) {
+  const today = dayKey();
+  const date = new Date(`${today}T12:00:00+05:30`);
+  date.setDate(date.getDate() - days);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata'
+  }).format(date);
 }
 
-function quoteFor(quotes, key) {
-  if (!quotes || !key) return null;
-
-  if (quotes[key]) return quotes[key];
-
-  const encoded = enc(key);
-  if (quotes[encoded]) return quotes[encoded];
-
-  const found = Object.values(quotes).find(
-    q => q.instrument_token === key ||
-         q.instrument_key === key
-  );
-
-  return found || null;
-}
-
-function quoteLtp(quotes, key) {
-  const q = quoteFor(quotes, key);
-  return num(q?.last_price);
-}
-
-async function getCandles(
-  instrumentKey,
-  interval = '1'
-) {
-  const url =
-    `https://api.upstox.com/v3/historical-candle/` +
-    `${enc(instrumentKey)}/${interval}_minute/` +
-    `${encodeURIComponent(dayKey())}`;
-
-  const json = await api(url);
-
-  return json.data?.candles || [];
-}
-
-async function getIntradayCandles(
-  instrumentKey,
-  interval = '1'
-) {
-  const url =
-    `https://api.upstox.com/v3/historical-candle/intraday/` +
-    `${enc(instrumentKey)}/${interval}_minute`;
-
-  const json = await api(url);
-
-  return json.data?.candles || [];
-}
-
-function normalizeCandles(raw) {
-  const now = Date.now();
-
-  return (raw || [])
+function normalizeCandleRows(rows) {
+  return (Array.isArray(rows) ? rows : [])
     .map(c => ({
-      time: new Date(c[0]).getTime(),
-      open: num(c[1]),
-      high: num(c[2]),
-      low: num(c[3]),
-      close: num(c[4]),
-      volume: num(c[5]) || 0,
-      oi: num(c[6]) || 0
+      ts: c[0],
+      o: Number(c[1]),
+      h: Number(c[2]),
+      l: Number(c[3]),
+      c: Number(c[4]),
+      v: Number(c[5] || 0)
     }))
     .filter(c =>
-      Number.isFinite(c.time) &&
-      c.open !== null &&
-      c.high !== null &&
-      c.low !== null &&
-      c.close !== null &&
-      c.time + 60000 <= now
-    )
-    .sort((a, b) => a.time - b.time)
-    .filter((c, i, arr) =>
-      i === 0 || c.time !== arr[i - 1].time
+      c.ts && [c.o, c.h, c.l, c.c, c.v].every(Number.isFinite)
     );
 }
 
-async function combinedCandles(key, interval = '1') {
+async function getHistoricalCandles(key, interval) {
+  const toDate = dayKey();
+  const fromDate = dateDaysAgo(7);
+  const url =
+    `https://api.upstox.com/v3/historical-candle/` +
+    `${enc(key)}/minutes/${interval}/${toDate}/${fromDate}`;
+  const json = await api(url);
+  return normalizeCandleRows(json.data?.candles || []);
+}
+
+async function getIntradayCandles(key, interval) {
+  const url =
+    `https://api.upstox.com/v3/historical-candle/intraday/` +
+    `${enc(key)}/minutes/${interval}`;
+  const json = await api(url);
+  return normalizeCandleRows(json.data?.candles || []);
+}
+
+async function getCandles(key, interval) {
   const results = await Promise.allSettled([
-    getCandles(key, interval),
+    getHistoricalCandles(key, interval),
     getIntradayCandles(key, interval)
   ]);
 
   const historical =
-    results[0].status === 'fulfilled'
-      ? results[0].value
-      : [];
-
+    results[0].status === 'fulfilled' ? results[0].value : [];
   const intraday =
-    results[1].status === 'fulfilled'
-      ? results[1].value
-      : [];
+    results[1].status === 'fulfilled' ? results[1].value : [];
 
   if (results[0].status === 'rejected') {
-    log(
-      `Historical Candle API: ${results[0].reason.message}`,
-      'ERROR'
-    );
+    log(`Historical Candle API: ${results[0].reason.message}`, 'ERROR');
   }
-
   if (results[1].status === 'rejected') {
-    log(
-      `Intraday Candle API: ${results[1].reason.message}`,
-      'ERROR'
-    );
+    log(`Intraday Candle API: ${results[1].reason.message}`, 'ERROR');
   }
 
-  log(
-    `Candle Debug: ${key} | Historical: ${historical.length} | Intraday: ${intraday.length}`,
-    'INFO'
+  const unique = new Map();
+  for (const candle of [...historical, ...intraday]) {
+    unique.set(new Date(candle.ts).getTime(), candle);
+  }
+
+  const combined = [...unique.values()].sort((a, b) =>
+    new Date(a.ts).getTime() - new Date(b.ts).getTime()
   );
 
-  return normalizeCandles([
-    ...historical,
-    ...intraday
-  ]);
+  log(
+    `Candle Debug: ${key} | Historical: ${historical.length} | Intraday: ${intraday.length} | Combined: ${combined.length}`,
+    'INFO'
+  );
+  return combined;
 }
 
-// ---------------- INDICATORS ----------------
+function completedCandles(candles, minutes) {
+  const now = Date.now();
+  return candles.filter(c => {
+    const start = new Date(c.ts).getTime();
+    return Number.isFinite(start) &&
+      start + minutes * 60000 <= now;
+  });
+}
 
 function ema(values, period) {
-  if (!values || values.length < period) return null;
-
-  const multiplier = 2 / (period + 1);
-
-  let result = values
-    .slice(0, period)
-    .reduce((a, b) => a + b, 0) / period;
+  if (!Array.isArray(values) || values.length < period) return null;
+  const k = 2 / (period + 1);
+  let value = values.slice(0, period)
+    .reduce((sum, item) => sum + item, 0) / period;
 
   for (let i = period; i < values.length; i++) {
-    result =
-      (values[i] - result) * multiplier + result;
+    value = values[i] * k + value * (1 - k);
   }
-
-  return result;
+  return value;
 }
 
 function rsi(values, period = 14) {
-  if (!values || values.length <= period) return null;
-
+  if (!Array.isArray(values) || values.length <= period) return null;
   let gains = 0;
   let losses = 0;
 
   for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
-
     if (change > 0) gains += change;
     else losses -= change;
   }
@@ -515,251 +402,137 @@ function rsi(values, period = 14) {
 
   for (let i = period + 1; i < values.length; i++) {
     const change = values[i] - values[i - 1];
-
-    avgGain =
-      (avgGain * (period - 1) + Math.max(change, 0)) /
-      period;
-
-    avgLoss =
-      (avgLoss * (period - 1) + Math.max(-change, 0)) /
-      period;
+    avgGain = (
+      avgGain * (period - 1) + Math.max(change, 0)
+    ) / period;
+    avgLoss = (
+      avgLoss * (period - 1) + Math.max(-change, 0)
+    ) / period;
   }
 
-  if (avgLoss === 0) return 100;
-
+  if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
   const rs = avgGain / avgLoss;
   return 100 - 100 / (1 + rs);
 }
 
-function calculateVwap(candles) {
-  const today = dayKey();
+function vwap(candles) {
+  let pv = 0;
+  let volume = 0;
 
-  const todayCandles = candles.filter(c => {
-    const date = new Date(c.time);
-
-    const dateKey = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata'
-    }).format(date);
-
-    return dateKey === today;
-  });
-
-  let totalPV = 0;
-  let totalVolume = 0;
-
-  for (const c of todayCandles) {
-    const typical = (c.high + c.low + c.close) / 3;
-    const volume = Number(c.volume || 0);
-
-    if (volume > 0) {
-      totalPV += typical * volume;
-      totalVolume += volume;
-    }
-  }
-
-  if (!totalVolume) {
-    return {
-      vwap: null,
-      volume: 0,
-      status: 'VOLUME_ZERO'
-    };
+  for (const candle of candles) {
+    const vol = num(candle.v) || 0;
+    if (vol <= 0) continue;
+    const typical = (candle.h + candle.l + candle.c) / 3;
+    pv += typical * vol;
+    volume += vol;
   }
 
   return {
-    vwap: totalPV / totalVolume,
-    volume: totalVolume,
-    status: 'OK'
+    value: volume > 0 ? pv / volume : null,
+    volume
   };
 }
 
-function calculateIndicators(candles) {
-  const closes = candles.map(c => c.close);
-
-  if (closes.length < 22) {
-    return {
-      ready: false,
-      candleCount: closes.length,
-      requiredCandles: 22,
-      reason: 'NEED_MORE_COMPLETED_CANDLES'
-    };
-  }
-
-  const ema9 = ema(closes, 9);
-  const ema21 = ema(closes, 21);
-  const rsi14 = rsi(closes, 14);
-  const vwapData = calculateVwap(candles);
-
-  const last = candles[candles.length - 1];
-  const previous = candles[candles.length - 2];
-
-  let trend = 'WAIT';
-
-  if (
-    last.close > ema9 &&
-    ema9 > ema21 &&
-    vwapData.vwap !== null &&
-    last.close > vwapData.vwap &&
-    rsi14 >= 55 &&
-    rsi14 <= 70
-  ) {
-    trend = 'BULLISH';
-
-  } else if (
-    last.close < ema9 &&
-    ema9 < ema21 &&
-    vwapData.vwap !== null &&
-    last.close < vwapData.vwap &&
-    rsi14 >= 30 &&
-    rsi14 <= 45
-  ) {
-    trend = 'BEARISH';
-  }
-
+function calcIndicators(candles) {
+  const closes = candles.map(c => c.c);
+  const vw = vwap(candles);
   return {
-    ready: true,
-    candleCount: candles.length,
-    ema9,
-    ema21,
-    rsi14,
-    vwap: vwapData.vwap,
-    vwapVolume: vwapData.volume,
-    vwapStatus: vwapData.status,
-    last: last.close,
-    previous: previous.close,
-    lastCandleTime: new Date(last.time).toISOString(),
-    trend
+    ema9: ema(closes, 9),
+    ema21: ema(closes, 21),
+    rsi14: rsi(closes, 14),
+    vwap: vw.value,
+    vwapVolume: vw.volume,
+    vwapStatus: vw.volume > 0 ? 'AVAILABLE' : 'VOLUME_ZERO',
+    last: closes.at(-1) ?? null,
+    prev: closes.at(-2) ?? null,
+    candle: candles.at(-1) ?? null,
+    previousCandle: candles.at(-2) ?? null,
+    count: candles.length
   };
 }
 
-// ---------------- OPTION CONTRACTS ----------------
+function trend5(i) {
+  if (!i || i.last == null || i.ema9 == null ||
+      i.ema21 == null || i.rsi14 == null ||
+      i.vwap == null || i.count < 22) return 'WAIT';
 
-async function getOptionContracts() {
-  const now = Date.now();
+  const bullish =
+    i.last > i.ema9 &&
+    i.ema9 > i.ema21 &&
+    i.last > i.vwap &&
+    i.rsi14 >= 55 && i.rsi14 <= 70;
 
-  if (
-    contractCache.map.size &&
-    now - contractCache.updatedAt < CFG.optionsCacheMs
-  ) {
-    return contractCache;
-  }
+  const bearish =
+    i.last < i.ema9 &&
+    i.ema9 < i.ema21 &&
+    i.last < i.vwap &&
+    i.rsi14 >= 30 && i.rsi14 <= 45;
 
-  const future = await getNiftyFuture();
-
-  const params = new URLSearchParams({
-    instrument_key: SPOT_KEY,
-    expiry_date: future.expiry
-  });
-
-  const json = await api(
-    `https://api.upstox.com/v2/option/contract?${params}`
-  );
-
-  const contracts = json.data || [];
-  const map = new Map();
-
-  for (const item of contracts) {
-    const strike = num(item.strike_price);
-    const type = String(item.instrument_type || '').toUpperCase();
-
-    if (
-      strike === null ||
-      !item.instrument_key ||
-      !['CE', 'PE'].includes(type)
-    ) continue;
-
-    const key = `${strike}_${type}`;
-
-    map.set(key, {
-      strike,
-      type,
-      instrumentKey: item.instrument_key,
-      tradingSymbol: item.trading_symbol,
-      lotSize: num(item.lot_size)
-    });
-  }
-
-  contractCache = {
-    expiry: future.expiry,
-    map,
-    updatedAt: now
-  };
-
-  return contractCache;
+  if (bullish) return 'BULLISH';
+  if (bearish) return 'BEARISH';
+  return 'WAIT';
 }
 
-function findNearestContracts(map, spot, type) {
-  return [...map.values()]
-    .filter(c => c.type === type)
-    .sort((a, b) =>
-      Math.abs(a.strike - spot) -
-      Math.abs(b.strike - spot)
-    )
-    .slice(0, CFG.strikesToAnalyzePerSide);
-}
+// ---------------- STORAGE (V3 FILE COMPATIBLE) ----------------
 
-// ---------------- PAPER STORAGE ----------------
-
-function ensureStorage() {
+function saveState() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+    const temp = SAVE_FILE + '.tmp';
 
-    if (fs.existsSync(SAVE_FILE)) {
-      const saved = JSON.parse(
-        fs.readFileSync(SAVE_FILE, 'utf8')
-      );
+    fs.writeFileSync(temp, JSON.stringify({
+      version: 4,
+      trades: state.trades,
+      day: state.day,
+      activeTrade: state.activeTrade
+    }, null, 2));
 
-      if (Array.isArray(saved.trades)) {
-        state.trades = saved.trades;
-      }
-
-      if (saved.day && saved.day.date === dayKey()) {
-        state.day = saved.day;
-      }
-    }
-
+    fs.renameSync(temp, SAVE_FILE);
     state.storageReady = true;
     state.storageError = null;
-
+    return true;
   } catch (error) {
     state.storageReady = false;
     state.storageError = error.message;
     log(`Storage error: ${error.message}`, 'ERROR');
+    return false;
   }
 }
 
-function saveStorage() {
+function loadState() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+    const data = JSON.parse(fs.readFileSync(SAVE_FILE, 'utf8'));
 
-    const payload = {
-      version: 4,
-      savedAt: new Date().toISOString(),
-      trades: state.trades,
-      day: state.day
-    };
+    state.trades = Array.isArray(data.trades) ? data.trades : [];
+    state.day = data.day || state.day;
+    state.activeTrade = data.activeTrade || null;
 
-    const tempFile = `${SAVE_FILE}.tmp`;
-
-    fs.writeFileSync(
-      tempFile,
-      JSON.stringify(payload, null, 2)
-    );
-
-    fs.renameSync(tempFile, SAVE_FILE);
+    // V3 active trade compatibility.
+    if (state.activeTrade) {
+      const t = state.activeTrade;
+      if (!Array.isArray(t.auditQuotes)) t.auditQuotes = [];
+      if (!Array.isArray(t.trailEvents)) t.trailEvents = [];
+      if (!Number.isFinite(Number(t.peak))) t.peak = Number(t.entry);
+      if (!Number.isFinite(Number(t.lockStage))) t.lockStage = 0;
+      if (t.realOrders !== false) t.realOrders = false;
+    }
 
     state.storageReady = true;
     state.storageError = null;
-
   } catch (error) {
-    state.storageReady = false;
-    state.storageError = error.message;
-    log(`Save failed: ${error.message}`, 'ERROR');
+    if (error.code === 'ENOENT') {
+      state.storageReady = saveState();
+    } else {
+      state.storageReady = false;
+      state.storageError = error.message;
+      log(`Could not load history: ${error.message}`, 'ERROR');
+    }
   }
 }
 
-function refreshDay() {
+function resetDay() {
   const today = dayKey();
-
   if (state.day.date !== today) {
     state.day = {
       date: today,
@@ -768,202 +541,334 @@ function refreshDay() {
       net: 0,
       cooldownUntil: null
     };
-
-    saveStorage();
+    saveState();
+    log('New trading day counters reset');
   }
 }
 
-function getOpenTrade() {
-  return state.trades.find(t => t.status === 'OPEN') || null;
+// ---------------- QUOTES ----------------
+
+function quoteObject(data, key) {
+  if (!data) return null;
+  return data[key] || Object.values(data)[0] || null;
 }
 
-function tradeQuantity(contract) {
-  return Number(contract.lotSize || 65);
-}// ---------------- OPTION CANDIDATE SCANNER ----------------
+function quotePrice(data, key) {
+  const quote = quoteObject(data, key);
+  return num(quote?.last_price ?? quote?.ltp);
+}
 
-function optionSpreadPct(quote) {
-  const bid = num(quote?.bid_price);
-  const ask = num(quote?.ask_price);
+async function getLtp(key) {
+  const json = await api(
+    `https://api.upstox.com/v2/market-quote/ltp?instrument_key=${enc(key)}`
+  );
+  const price = quotePrice(json.data, key);
+  if (price == null || price <= 0) {
+    throw new Error(`LTP unavailable for ${key}`);
+  }
+  return price;
+}
 
-  if (
-    bid === null ||
-    ask === null ||
-    bid <= 0 ||
-    ask <= 0 ||
-    ask < bid
-  ) {
-    return null;
+async function getQuote(key) {
+  const json = await api(
+    `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${enc(key)}`
+  );
+  const quote = quoteObject(json.data, key);
+  const ltp = num(quote?.last_price ?? quote?.ltp);
+
+  if (ltp == null || ltp <= 0) {
+    return {
+      ltp: await getLtp(key),
+      bid: null,
+      ask: null,
+      time: new Date().toISOString()
+    };
   }
 
-  return ((ask - bid) / ((ask + bid) / 2)) * 100;
+  const depth = quote?.depth || {};
+  const buy = Array.isArray(depth.buy) ? depth.buy[0] : null;
+  const sell = Array.isArray(depth.sell) ? depth.sell[0] : null;
+
+  return {
+    ltp,
+    bid: num(buy?.price),
+    ask: num(sell?.price),
+    time: new Date().toISOString()
+  };
 }
 
-async function scanSide(type, spot, trend) {
-  const contracts = await getOptionContracts();
+// ---------------- OPTION CONTRACTS ----------------
 
-  const nearest = findNearestContracts(
-    contracts.map,
-    spot,
-    type
+async function getContracts() {
+  const json = await api(
+    `https://api.upstox.com/v2/option/contract?instrument_key=${enc(SPOT_KEY)}`
   );
+  return Array.isArray(json.data) ? json.data : [];
+}
 
-  if (!nearest.length) return [];
+async function getContractData() {
+  const now = Date.now();
+  if (contractCache.map.size > 0 &&
+      now - contractCache.updatedAt < CFG.optionsCacheMs) {
+    return contractCache;
+  }
 
-  const quotes = await getQuotes(
-    nearest.map(c => c.instrumentKey)
+  const contracts = await getContracts();
+  const today = dayKey();
+  const valid = contracts.filter(x =>
+    x.instrument_key && x.expiry && x.expiry >= today
   );
+  const dates = [...new Set(valid.map(x => x.expiry))].sort();
+  const expiry = dates[0] || null;
+  if (!expiry) throw new Error('No valid option expiry found');
 
-  const results = [];
-
-  // Analyze every selected strike; do not stop after 3.
-  for (const contract of nearest) {
-    try {
-      const ltp = quoteLtp(
-        quotes,
-        contract.instrumentKey
-      );
-
-      const quote = quoteFor(
-        quotes,
-        contract.instrumentKey
-      );
-
-      if (!ltp || ltp <= 0) continue;
-
-      const spread = optionSpreadPct(quote);
-
-      if (
-        spread !== null &&
-        spread > CFG.spreadMaxPct
-      ) continue;
-
-      const candles = await combinedCandles(
-        contract.instrumentKey,
-        '1'
-      );
-
-      if (candles.length < 22) continue;
-
-      const indicators = calculateIndicators(candles);
-
-      if (!indicators.ready) continue;
-
-      const last = candles[candles.length - 1];
-      const previous = candles[candles.length - 2];
-
-      const bullishOption =
-        last.close > indicators.ema9 &&
-        indicators.ema9 > indicators.ema21 &&
-        indicators.rsi14 >= 50 &&
-        indicators.rsi14 <= 75 &&
-        last.close > previous.high &&
-        last.volume >= CFG.minOptionVolume;
-
-      const bearishOption =
-        last.close < indicators.ema9 &&
-        indicators.ema9 < indicators.ema21 &&
-        indicators.rsi14 >= 25 &&
-        indicators.rsi14 <= 50 &&
-        last.close < previous.low &&
-        last.volume >= CFG.minOptionVolume;
-
-      const confirmed =
-        type === 'CE'
-          ? trend === 'BULLISH' && bullishOption
-          : trend === 'BEARISH' && bearishOption;
-
-      if (!confirmed) continue;
-
-      const score =
-        (type === 'CE'
-          ? indicators.rsi14
-          : 100 - indicators.rsi14) +
-        (spread === null ? 0 : Math.max(0, 5 - spread)) +
-        Math.min(last.volume / 1000, 5);
-
-      results.push({
-        type,
-        strike: contract.strike,
-        instrumentKey: contract.instrumentKey,
-        tradingSymbol: contract.tradingSymbol,
-        lotSize: contract.lotSize,
-        ltp,
-        spreadPct: spread,
-        score: round(score, 2),
-        optionIndicators: {
-          ema9: indicators.ema9,
-          ema21: indicators.ema21,
-          rsi14: indicators.rsi14,
-          candleTime: indicators.lastCandleTime
-        },
-        confirmed: true
+  const map = new Map();
+  for (const contract of valid) {
+    if (contract.expiry !== expiry) continue;
+    const lotSize = num(contract.lot_size);
+    if (contract.instrument_key &&
+        Number.isInteger(lotSize) && lotSize > 0) {
+      map.set(contract.instrument_key, {
+        lotSize,
+        expiry: contract.expiry,
+        instrumentType: contract.instrument_type,
+        strike: num(contract.strike_price)
       });
-
-    } catch (error) {
-      log(
-        `${type} ${contract.strike} scan error: ${error.message}`,
-        'WARN'
-      );
     }
   }
 
-  return results
-    .sort((a, b) => b.score - a.score)
-    .slice(0, CFG.maxCandidatesPerSide);
+  contractCache = { expiry, map, updatedAt: now };
+  log(`Option contracts loaded: ${map.size}; expiry ${expiry}`);
+  return contractCache;
 }
 
-// ---------------- ENTRY AUDIT ----------------
+async function getOptionChain(expiry) {
+  const json = await api(
+    `https://api.upstox.com/v2/option/chain?instrument_key=${enc(SPOT_KEY)}&expiry_date=${enc(expiry)}`
+  );
+  return json.data || [];
+}// ---------------- OPTION CANDIDATES ----------------
 
-function canOpenTrade() {
-  refreshDay();
+function makeCandidate(row, side, spot, contractMap) {
+  const option = side === 'CE' ? row.call_options : row.put_options;
+  if (!option?.instrument_key || !option.market_data) return null;
 
-  if (getOpenTrade()) {
-    return 'OPEN_TRADE_ALREADY_EXISTS';
+  const market = option.market_data;
+  const ltp = num(market.ltp);
+  const bid = num(market.bid_price);
+  const ask = num(market.ask_price);
+  if (ltp == null || ltp <= 0) return null;
+
+  const spreadPct =
+    bid != null && ask != null && bid > 0 && ask >= bid
+      ? ((ask - bid) / ltp) * 100
+      : null;
+
+  const contract = contractMap.get(option.instrument_key);
+  return {
+    side,
+    symbol: option.trading_symbol || option.instrument_key,
+    strike: num(row.strike_price),
+    expiry: row.expiry,
+    key: option.instrument_key,
+    instrumentKey: option.instrument_key,
+    ltp,
+    bid,
+    ask,
+    spreadPct,
+    volume: num(market.volume) || 0,
+    oi: num(market.oi) || 0,
+    lotSize: contract?.lotSize ?? null,
+    spot,
+    decision: 'WAIT',
+    qualified: false,
+    score: 0,
+    reason: 'Checking completed option candles'
+  };
+}
+
+// ---------------- OPTION ANALYSIS ----------------
+
+async function getOptionAnalysis(key, side) {
+  const raw = await getCandles(key, 1);
+  const candles = completedCandles(raw, 1);
+
+  if (candles.length < 22) {
+    return {
+      ready: false,
+      count: candles.length,
+      reason: `Need 22 completed candles; currently ${candles.length}`
+    };
   }
 
-  if (!entryTimeAllowed()) {
-    return 'OUTSIDE_ENTRY_TIME';
+  const analysis = calcIndicators(candles);
+  const last = candles.at(-1);
+  const previous = candles.at(-2);
+  const previousEma9 = ema(candles.slice(0, -1).map(c => c.c), 9);
+
+  const emaSlope =
+    analysis.ema9 > previousEma9 ? 'UP' :
+    analysis.ema9 < previousEma9 ? 'DOWN' : 'FLAT';
+
+  const breakout = side === 'CE'
+    ? last.c > last.o && last.c > previous.h
+    : last.c < last.o && last.c < previous.l;
+
+  const emaAligned = side === 'CE'
+    ? analysis.ema9 > analysis.ema21 && emaSlope === 'UP'
+    : analysis.ema9 < analysis.ema21 && emaSlope === 'DOWN';
+
+  const rsiOK = analysis.rsi14 != null && (
+    side === 'CE'
+      ? analysis.rsi14 >= 50 && analysis.rsi14 <= 75
+      : analysis.rsi14 >= 25 && analysis.rsi14 <= 50
+  );
+
+  const vwapOK = analysis.vwap != null && (
+    side === 'CE' ? last.c > analysis.vwap : last.c < analysis.vwap
+  );
+
+  const volumeOK = (num(last.v) || 0) >= CFG.minOptionVolume;
+  const qualified = breakout && emaAligned && rsiOK && vwapOK && volumeOK;
+
+  const score =
+    (breakout ? 25 : 0) +
+    (emaAligned ? 25 : 0) +
+    (rsiOK ? 20 : 0) +
+    (vwapOK ? 20 : 0) +
+    (volumeOK ? 10 : 0);
+
+  return {
+    ready: true,
+    count: candles.length,
+    last,
+    previous,
+    ema9: analysis.ema9,
+    ema21: analysis.ema21,
+    rsi14: analysis.rsi14,
+    vwap: analysis.vwap,
+    vwapVolume: analysis.vwapVolume,
+    emaSlope,
+    candleVolume: num(last.v) || 0,
+    breakout,
+    emaAligned,
+    rsiOK,
+    vwapOK,
+    volumeOK,
+    lastCandleTime: last.ts,
+    qualified,
+    score
+  };
+}
+
+async function scanSide(chain, side, spot, contractMap) {
+  const rows = chain
+    .filter(row => Number.isFinite(Number(row.strike_price)))
+    .sort((a, b) =>
+      Math.abs(Number(a.strike_price) - spot) -
+      Math.abs(Number(b.strike_price) - spot)
+    )
+    .slice(0, CFG.strikesToAnalyzePerSide);
+
+  const analyzed = [];
+
+  // Analyze every selected strike.
+  for (const row of rows) {
+    const candidate = makeCandidate(row, side, spot, contractMap);
+    if (!candidate) continue;
+
+    const reasons = [];
+    const spreadOK =
+      candidate.bid != null &&
+      candidate.ask != null &&
+      candidate.bid > 0 &&
+      candidate.ask >= candidate.bid &&
+      candidate.spreadPct != null &&
+      candidate.spreadPct <= CFG.spreadMaxPct;
+
+    if (!spreadOK) reasons.push('Bid/ask unavailable or spread too wide');
+
+    try {
+      const a = await getOptionAnalysis(candidate.key, side);
+      candidate.candleCount = a.count;
+      candidate.ema9 = a.ema9 ?? null;
+      candidate.ema21 = a.ema21 ?? null;
+      candidate.rsi14 = a.rsi14 ?? null;
+      candidate.vwap = a.vwap ?? null;
+      candidate.vwapVolume = a.vwapVolume ?? 0;
+      candidate.emaSlope = a.emaSlope ?? 'WAIT';
+      candidate.candleVolume = a.candleVolume ?? 0;
+      candidate.breakout = a.breakout ?? false;
+      candidate.lastCandleTime = a.lastCandleTime ?? null;
+      candidate.score = a.score ?? 0;
+
+      if (!a.ready) {
+        reasons.push(a.reason);
+      } else {
+        if (!a.breakout) reasons.push('1m breakout not confirmed');
+        if (!a.emaAligned) reasons.push('EMA9/EMA21 not aligned');
+        if (!a.rsiOK) reasons.push('RSI filter failed');
+        if (!a.vwapOK) reasons.push('Option price not aligned with VWAP');
+        if (!a.volumeOK) reasons.push('Option candle volume unavailable');
+      }
+
+      if (a.ready && a.qualified && spreadOK && candidate.lotSize) {
+        candidate.decision = 'QUALIFIED';
+        candidate.qualified = true;
+        candidate.reason =
+          'EMA + RSI + VWAP + volume + breakout + spread passed';
+      } else if (!candidate.lotSize) {
+        reasons.push('Verified lot size unavailable');
+      }
+    } catch (error) {
+      reasons.push(`Option API issue: ${error.message}`);
+    }
+
+    if (!candidate.qualified) {
+      candidate.reason = reasons.join('; ') || 'Waiting for entry conditions';
+    }
+    analyzed.push(candidate);
   }
 
-  if (state.day.count >= CFG.maxTradesDay) {
-    return 'DAILY_TRADE_LIMIT';
-  }
+  // Return top 3 only after all 12 nearest strikes have been checked.
+  analyzed.sort((a, b) =>
+    Number(b.qualified) - Number(a.qualified) ||
+    (b.score || 0) - (a.score || 0) ||
+    (b.candleVolume || 0) - (a.candleVolume || 0)
+  );
 
-  if (state.day.losses >= CFG.maxLossesInRow) {
-    return 'MAX_CONSECUTIVE_LOSSES';
-  }
+  return analyzed.slice(0, CFG.maxCandidatesPerSide);
+}
 
-  if (
-    state.day.cooldownUntil &&
-    Date.now() < new Date(state.day.cooldownUntil).getTime()
-  ) {
-    return 'COOLDOWN_ACTIVE';
-  }
+// ---------------- ENTRY CONTROLS ----------------
 
-  if (!state.storageReady) {
-    return 'PAPER_STORAGE_NOT_READY';
-  }
+function entryBlocked() {
+  resetDay();
+  if (!state.storageReady) return 'PAPER_STORAGE_NOT_READY';
+  if (!entryTimeAllowed()) return 'ENTRY_TIME_BLOCKED';
+  if (state.activeTrade) return 'ACTIVE_TRADE_EXISTS';
+  if (state.day.count >= CFG.maxTradesDay) return 'DAILY_TRADE_LIMIT';
+  if (state.day.losses >= CFG.maxLossesInRow) return 'MAX_CONSECUTIVE_LOSSES';
 
+  if (state.day.cooldownUntil) {
+    const until = new Date(state.day.cooldownUntil).getTime();
+    if (Number.isFinite(until) && Date.now() < until) {
+      return 'COOLDOWN_ACTIVE';
+    }
+  }
   return null;
 }
 
-function openPaperTrade(candidate) {
-  if (REAL_ORDERS !== false) {
-    throw new Error('REAL ORDERS MUST REMAIN DISABLED');
-  }
+// ---------------- PAPER TRADE AUDIT ----------------
 
-  const blocked = canOpenTrade();
+function openPaperTrade(candidate, lotSize, entryContext) {
+  if (REAL_ORDERS !== false || state.activeTrade || !state.storageReady) return null;
 
-  if (blocked) {
-    log(`Entry blocked: ${blocked}`, 'BLOCK');
-    return null;
-  }
-
-  const entry = num(candidate.ltp);
-  const quantity = tradeQuantity(candidate);
-
-  if (!entry || entry <= 0 || !quantity) {
-    log('Invalid entry premium or quantity', 'BLOCK');
+  const entry = Number(candidate.ltp);
+  const quantity = Number(lotSize);
+  if (!Number.isFinite(entry) || entry <= 0 ||
+      !Number.isInteger(quantity) || quantity <= 0) {
+    log('PAPER ENTRY REJECTED: Invalid price or lot size', 'ERROR');
     return null;
   }
 
@@ -972,452 +877,521 @@ function openPaperTrade(candidate) {
     status: 'OPEN',
     mode: 'PAPER_TRADING',
     realOrders: false,
-
-    type: candidate.type,
-    strike: candidate.strike,
+    side: candidate.side,
+    symbol: candidate.symbol,
     instrumentKey: candidate.instrumentKey,
-    tradingSymbol: candidate.tradingSymbol,
-
-    entryPrice: entry,
-    exitPrice: null,
+    expiry: candidate.expiry,
+    strike: candidate.strike,
     quantity,
-
-    initialSL: round(
-      entry * (1 - CFG.initialSlPct / 100)
-    ),
-
-    currentSL: round(
-      entry * (1 - CFG.initialSlPct / 100)
-    ),
-
-    target: round(
-      entry * (1 + CFG.targetPct / 100)
-    ),
-
-    peakPrice: entry,
-    trailStage: 0,
-
+    lotSize: quantity,
+    entry,
     entryTime: new Date().toISOString(),
+    entryContext: entryContext || null,
+
+    initialSL: entry * (1 - CFG.initialSlPct / 100),
+    sl: entry * (1 - CFG.initialSlPct / 100),
+    target: entry * (1 + CFG.targetPct / 100),
+
+    peak: entry,
+    gainPct: 0,
+    lockStage: 0,
+    trailEvents: [],
+    auditQuotes: [],
+    reversalCount: 0,
+
+    exit: null,
     exitTime: null,
-
-    triggerPrice: null,
-    observedExitPrice: null,
-    slippage: null,
-    grossPnl: 0,
-    charges: 0,
-    netPnl: 0,
-
-    entryScore: candidate.score,
-    entrySpreadPct: candidate.spreadPct,
-
-    audit: [{
-      time: new Date().toISOString(),
-      event: 'PAPER_ENTRY',
-      price: entry,
-      reason: 'CONFIRMED_SIGNAL'
-    }]
+    exitReason: null,
+    exitTriggerPrice: null,
+    exitSlippage: null,
+    gross: 0,
+    charges: CFG.estimatedCharges,
+    net: 0
   };
 
-  state.trades.unshift(trade);
-  state.day.count++;
+  state.activeTrade = trade;
+  state.day.count += 1;
 
-  saveStorage();
+  if (!saveState()) {
+    state.activeTrade = null;
+    state.day.count = Math.max(0, state.day.count - 1);
+    log('PAPER ENTRY CANCELLED: Could not save to storage', 'ERROR');
+    return null;
+  }
 
-  log(
-    `PAPER ENTRY ${trade.type} ${trade.strike} @ ₹${entry}`,
-    'TRADE'
-  );
-
+  log(`PAPER OPEN ${trade.side} ${trade.symbol} Entry ${entry} Qty ${quantity}`);
   return trade;
 }
 
-// ---------------- EXIT AUDIT ----------------
+function closePaperTrade(observedPrice, reason, triggerPrice = null) {
+  const trade = state.activeTrade;
+  if (!trade) return null;
 
-function closePaperTrade(trade, observedPrice, reason, triggerPrice) {
-  if (!trade || trade.status !== 'OPEN') return;
+  const exit = Number(observedPrice);
+  if (!Number.isFinite(exit) || exit <= 0) return null;
 
-  const exit = num(observedPrice);
-
-  if (!exit || exit <= 0) return;
-
-  const gross =
-    (exit - trade.entryPrice) * trade.quantity;
-
-  const charges = CFG.estimatedCharges;
+  const gross = (exit - trade.entry) * trade.quantity;
+  const charges = Number(trade.charges || CFG.estimatedCharges);
   const net = gross - charges;
 
   trade.status = 'CLOSED';
-  trade.exitPrice = exit;
-  trade.observedExitPrice = exit;
-  trade.triggerPrice = num(triggerPrice);
-
+  trade.exit = exit;
   trade.exitTime = new Date().toISOString();
   trade.exitReason = reason;
-
-  trade.slippage =
-    trade.triggerPrice === null
-      ? null
-      : round(exit - trade.triggerPrice);
-
-  trade.grossPnl = round(gross);
+  trade.exitTriggerPrice = num(triggerPrice);
+  trade.exitSlippage = triggerPrice == null
+    ? null
+    : round(exit - Number(triggerPrice), 2);
+  trade.gross = round(gross, 2);
   trade.charges = charges;
-  trade.netPnl = round(net);
+  trade.net = round(net, 2);
 
-  trade.audit.push({
-    time: trade.exitTime,
-    event: 'PAPER_EXIT',
-    reason,
-    triggerPrice: trade.triggerPrice,
-    observedExitPrice: exit,
-    slippage: trade.slippage,
-    grossPnl: trade.grossPnl,
-    charges,
-    netPnl: trade.netPnl
-  });
+  state.day.net = round(state.day.net + trade.net, 2);
+  if (net < 0) state.day.losses += 1;
+  else state.day.losses = 0;
 
-  state.day.net = round(
-    state.day.net + trade.netPnl
-  );
-
-  if (trade.netPnl < 0) {
-    state.day.losses++;
+  if (net < 0) {
     state.day.cooldownUntil = new Date(
       Date.now() + CFG.cooldownMin * 60000
     ).toISOString();
   } else {
-    state.day.losses = 0;
+    state.day.cooldownUntil = null;
   }
 
-  saveStorage();
+  state.trades.unshift(trade);
+  state.trades = state.trades.slice(0, 500);
+  state.activeTrade = null;
+  saveState();
 
   log(
-    `PAPER EXIT ${trade.type} ${trade.strike} @ ₹${exit} | ${reason} | Net ₹${trade.netPnl}`,
-    'TRADE'
+    `PAPER CLOSE ${trade.symbol} ObservedExit ${exit} Trigger ${triggerPrice ?? 'N/A'} Reason ${reason} Net ₹${trade.net}`
   );
+  return trade;
 }
 
-function updateTrailingStop(trade, ltp) {
-  if (ltp > trade.peakPrice) {
-    trade.peakPrice = ltp;
+function recordAuditQuote(trade, ltp) {
+  if (!Array.isArray(trade.auditQuotes)) trade.auditQuotes = [];
+  trade.auditQuotes.push({
+    time: new Date().toISOString(),
+    ltp: round(ltp, 2),
+    sl: round(trade.sl, 2),
+    peak: round(trade.peak, 2),
+    gainPct: round(((ltp - trade.entry) / trade.entry) * 100, 2)
+  });
+
+  if (trade.auditQuotes.length > CFG.maxAuditQuotes) {
+    trade.auditQuotes.splice(
+      0,
+      trade.auditQuotes.length - CFG.maxAuditQuotes
+    );
   }
+}
 
-  const gainPct =
-    ((ltp - trade.entryPrice) / trade.entryPrice) * 100;
+function updatePaperTrade(price) {
+  const trade = state.activeTrade;
+  if (!trade) return null;
 
-  let stage = 0;
+  const ltp = Number(price);
+  if (!Number.isFinite(ltp) || ltp <= 0) return null;
 
-  for (let i = 0; i < CFG.trailStages.length; i++) {
-    if (gainPct >= CFG.trailStages[i].gain) {
-      stage = i + 1;
+  if (ltp > trade.peak) trade.peak = ltp;
+  const gainPct = ((ltp - trade.entry) / trade.entry) * 100;
+  trade.gainPct = round(gainPct, 2);
+
+  for (const stage of CFG.trailStages) {
+    if (gainPct >= stage.gain && stage.gain > trade.lockStage) {
+      const proposedSL = trade.entry * (1 + stage.lock / 100);
+      if (proposedSL > trade.sl) {
+        const oldSL = trade.sl;
+        trade.sl = proposedSL;
+        trade.lockStage = stage.gain;
+        trade.trailEvents.push({
+          time: new Date().toISOString(),
+          oldSL: round(oldSL, 2),
+          newSL: round(trade.sl, 2),
+          gainPct: round(gainPct, 2),
+          stage: stage.gain,
+          lockPct: stage.lock
+        });
+        log(`TRAILING SL UPDATED: ${trade.sl.toFixed(2)} at +${gainPct.toFixed(2)}%`);
+      }
     }
-  }
-
-  if (stage > trade.trailStage) {
-    trade.trailStage = stage;
-
-    const lockPct =
-      CFG.trailStages[stage - 1].lock;
-
-    const lockedSL =
-      trade.entryPrice * (1 + lockPct / 100);
-
-    trade.currentSL = Math.max(
-      trade.currentSL,
-      round(lockedSL)
-    );
-
-    trade.audit.push({
-      time: new Date().toISOString(),
-      event: 'TRAIL_STAGE',
-      stage,
-      gainPct: round(gainPct),
-      lockedSL: trade.currentSL
-    });
-
-    log(
-      `Trailing stage ${stage}: SL ₹${trade.currentSL}`,
-      'INFO'
-    );
   }
 
   if (gainPct >= CFG.peakTrailStartPct) {
-    const peakSL =
-      trade.peakPrice * CFG.peakTrailKeepPct;
-
-    trade.currentSL = Math.max(
-      trade.currentSL,
-      round(peakSL)
-    );
-  }
-}
-
-async function manageOpenTrade() {
-  const trade = getOpenTrade();
-
-  if (!trade) return;
-
-  const quotes = await getQuotes([
-    trade.instrumentKey
-  ]);
-
-  const ltp = quoteLtp(
-    quotes,
-    trade.instrumentKey
-  );
-
-  if (!ltp || ltp <= 0) {
-    log('Open trade LTP unavailable', 'WARN');
-    return;
+    const trailingSL = trade.peak * CFG.peakTrailKeepPct;
+    if (trailingSL > trade.sl) {
+      const oldSL = trade.sl;
+      trade.sl = trailingSL;
+      trade.trailEvents.push({
+        time: new Date().toISOString(),
+        oldSL: round(oldSL, 2),
+        newSL: round(trade.sl, 2),
+        gainPct: round(gainPct, 2),
+        stage: 'PEAK_TRAIL',
+        peak: round(trade.peak, 2),
+        keepPct: CFG.peakTrailKeepPct
+      });
+      log(`PEAK TRAILING SL UPDATED: ${trade.sl.toFixed(2)}`);
+    }
   }
 
-  trade.lastLtp = ltp;
-  trade.lastCheckedAt = new Date().toISOString();
-
-  updateTrailingStop(trade, ltp);
+  recordAuditQuote(trade, ltp);
+  saveState();
 
   if (ltp >= trade.target) {
-    closePaperTrade(
-      trade,
-      ltp,
-      'TARGET_HIT',
-      trade.target
-    );
-    return;
+    return closePaperTrade(ltp, 'TARGET_20_PERCENT', trade.target);
   }
 
-  if (ltp <= trade.currentSL) {
-    const reason =
-      trade.trailStage > 0
-        ? 'TRAILING_STOP_LOSS'
-        : 'INITIAL_STOP_LOSS';
-
-    closePaperTrade(
-      trade,
+  if (ltp <= trade.sl) {
+    const trailingActive = trade.sl > trade.initialSL + 0.000001;
+    // Observed quote is not a guaranteed stop fill.
+    return closePaperTrade(
       ltp,
-      reason,
-      trade.currentSL
+      trailingActive ? 'TRAILING_STOP_LOSS' : 'INITIAL_STOP_LOSS',
+      trade.sl
     );
-    return;
   }
 
-  saveStorage();
-}
+  return trade;
+}// ---------------- EARLY EXIT ----------------
 
-// ---------------- SCANNER CYCLE ----------------
-
-async function scannerCycle() {
-  if (cycleRunning) return;
-
-  cycleRunning = true;
-  state.cycleStatus = 'RUNNING';
+async function checkEarlyExit() {
+  const trade = state.activeTrade;
+  if (!trade) return null;
 
   try {
-    refreshDay();
-
-    const future = await getNiftyFuture();
-    state.futures = future;
-
-    const futuresCandles = await combinedCandles(
-      future.instrumentKey,
-      '5'
+    const candles = completedCandles(
+      await getCandles(trade.instrumentKey, 1),
+      1
     );
+    if (candles.length < 22) return null;
 
-    const indicators =
-      calculateIndicators(futuresCandles);
+    const last = candles.at(-1);
+    const previous = candles.at(-2);
+    const analysis = calcIndicators(candles);
+    const profitPct = ((Number(last.c) - trade.entry) / trade.entry) * 100;
 
-    state.indicators = indicators;
-    state.trend = indicators.ready
-      ? indicators.trend
-      : 'WAIT';
-
-    const quotes = await getQuotes([
-      SPOT_KEY,
-      future.instrumentKey
-    ]);
-
-    state.niftyLtp =
-      quoteLtp(quotes, SPOT_KEY) ||
-      quoteLtp(quotes, future.instrumentKey);
-
-    if (getOpenTrade()) {
-      await manageOpenTrade();
+    if (profitPct < CFG.earlyExitMinProfitPct) {
+      trade.reversalCount = 0;
+      return null;
     }
 
-    state.scanner = [];
-
-    if (
-      indicators.ready &&
-      indicators.trend !== 'WAIT' &&
-      !getOpenTrade()
-    ) {
-      const blocked = canOpenTrade();
-
-      if (!blocked) {
-        const type =
-          indicators.trend === 'BULLISH'
-            ? 'CE'
-            : 'PE';
-
-        const candidates = await scanSide(
-          type,
-          state.niftyLtp,
-          indicators.trend
-        );
-
-        state.scanner = candidates;
-
-        if (candidates.length) {
-          openPaperTrade(candidates[0]);
-        }
-      } else {
-        log(`Scanner blocked: ${blocked}`, 'BLOCK');
-      }
-    } else if (!indicators.ready) {
-      log(
-        `Waiting for completed candles: ${indicators.candleCount}/${indicators.requiredCandles}`,
-        'INFO'
-      );
+    let reversal = false;
+    if (trade.side === 'CE') {
+      reversal = last.c < last.o &&
+        last.c < previous.l &&
+        analysis.ema9 < analysis.ema21;
+    } else if (trade.side === 'PE') {
+      reversal = last.c > last.o &&
+        last.c > previous.h &&
+        analysis.ema9 > analysis.ema21;
     }
 
-    state.feed = 'connected';
-    state.error = null;
-    state.lastUpdate = new Date().toISOString();
-    state.lastCycleTime = state.lastUpdate;
-    state.cycleStatus = 'READY';
+    trade.reversalCount = reversal
+      ? (trade.reversalCount || 0) + 1
+      : 0;
+    trade.lastExitCandleTime = last.ts;
+    saveState();
 
+    if (trade.reversalCount >= CFG.earlyExitConfirmCandles) {
+      const quote = await getQuote(trade.instrumentKey);
+      return closePaperTrade(quote.ltp, 'EARLY_MOMENTUM_REVERSAL');
+    }
+    return null;
   } catch (error) {
-    state.feed = 'error';
-    state.error = error.message;
-    state.cycleStatus = 'ERROR';
-
-    log(`Scanner error: ${error.message}`, 'ERROR');
-
-  } finally {
-    cycleRunning = false;
+    log(`EARLY EXIT CHECK ERROR: ${error.message}`, 'ERROR');
+    return null;
   }
 }
 
-// ---------------- API ROUTES ----------------
+// ---------------- MAIN SCANNER CYCLE ----------------
 
-app.get('/', (req, res) => {
-  res.json({
+async function runCycle() {
+  if (cycleRunning) return;
+  cycleRunning = true;
+  state.cycleStatus = 'RUNNING';
+  state.lastCycleTime = new Date().toISOString();
+
+  try {
+    resetDay();
+
+    if (!TOKEN) {
+      state.feed = 'token_missing';
+      state.cycleStatus = 'WAITING_FOR_TOKEN';
+      state.error = 'UPSTOX_ACCESS_TOKEN is missing';
+      return;
+    }
+
+    state.niftyLtp = await getLtp(SPOT_KEY);
+    const niftyFuture = await getNiftyFuture();
+    state.futures = niftyFuture;
+
+    const futuresCandles = completedCandles(
+      await getCandles(niftyFuture.instrumentKey, 5),
+      5
+    );
+
+    state.indicators = calcIndicators(futuresCandles);
+    state.indicators.source = 'NIFTY_FUTURES';
+    state.indicators.instrumentKey = niftyFuture.instrumentKey;
+    state.indicators.tradingSymbol = niftyFuture.tradingSymbol;
+    state.indicators.expiry = niftyFuture.expiry;
+
+    state.trend = trend5(state.indicators);
+    state.feed = 'connected';
+    state.error = null;
+
+    // Manage open paper position first, even outside new-entry hours.
+    if (state.activeTrade) {
+      const quote = await getQuote(state.activeTrade.instrumentKey);
+      updatePaperTrade(quote.ltp);
+      if (state.activeTrade) await checkEarlyExit();
+      state.cycleStatus = 'MANAGING_PAPER_TRADE';
+      return;
+    }
+
+    if (state.trend === 'WAIT' ||
+        state.indicators.count < 22 ||
+        state.indicators.vwap == null) {
+      state.cycleStatus = state.indicators.vwap == null
+        ? 'WAIT_FUTURES_VWAP_UNAVAILABLE'
+        : 'WAIT_INDICATORS_NOT_CONFIRMED';
+      state.scanner = [];
+      return;
+    }
+
+    const blocked = entryBlocked();
+    if (blocked) {
+      state.cycleStatus = blocked;
+      state.scanner = [];
+      log(blocked, 'BLOCK');
+      return;
+    }
+
+    const contractData = await getContractData();
+    const chain = await getOptionChain(contractData.expiry);
+
+    const [ce, pe] = await Promise.all([
+      scanSide(chain, 'CE', state.niftyLtp, contractData.map),
+      scanSide(chain, 'PE', state.niftyLtp, contractData.map)
+    ]);
+
+    state.scanner = {
+      expiry: contractData.expiry,
+      ce,
+      pe,
+      analyzedPerSide: CFG.strikesToAnalyzePerSide,
+      displayedPerSide: CFG.maxCandidatesPerSide,
+      updatedAt: new Date().toISOString()
+    };
+
+    const qualified = [...ce, ...pe].filter(x =>
+      x.qualified &&
+      (
+        (state.trend === 'BULLISH' && x.side === 'CE') ||
+        (state.trend === 'BEARISH' && x.side === 'PE')
+      )
+    ).sort((a, b) =>
+      (b.score || 0) - (a.score || 0) ||
+      (b.candleVolume || 0) - (a.candleVolume || 0)
+    );
+
+    if (!qualified.length) {
+      state.cycleStatus = 'WAIT_NO_QUALIFIED_SIGNAL';
+      return;
+    }
+
+    const selected = qualified[0];
+    if (!selected.lotSize) {
+      state.cycleStatus = 'LOT_SIZE_NOT_VERIFIED';
+      return;
+    }
+
+    const entryContext = {
+      capturedAt: new Date().toISOString(),
+      spotLtp: state.niftyLtp,
+      futures: state.futures,
+      trend: state.trend,
+      indicators: state.indicators,
+      option: {
+        side: selected.side,
+        symbol: selected.symbol,
+        strike: selected.strike,
+        ltp: selected.ltp,
+        bid: selected.bid,
+        ask: selected.ask,
+        spreadPct: selected.spreadPct,
+        volume: selected.volume,
+        oi: selected.oi,
+        ema9: selected.ema9,
+        ema21: selected.ema21,
+        rsi14: selected.rsi14,
+        vwap: selected.vwap,
+        candleVolume: selected.candleVolume,
+        score: selected.score,
+        lastCandleTime: selected.lastCandleTime
+      }
+    };
+
+    const opened = openPaperTrade(selected, selected.lotSize, entryContext);
+    state.cycleStatus = opened
+      ? 'PAPER_TRADE_OPENED'
+      : 'PAPER_ENTRY_NOT_OPENED';
+
+  } catch (error) {
+    state.feed = TOKEN ? 'error' : 'token_missing';
+    state.error = error.message;
+    state.cycleStatus = 'ERROR';
+    log(`CYCLE ERROR: ${error.message}`, 'ERROR');
+  } finally {
+    state.lastUpdate = new Date().toISOString();
+    state.lastCycleTime = new Date().toISOString();
+    cycleRunning = false;
+    saveState();
+  }
+}
+
+// ---------------- DASHBOARD DATA ----------------
+
+function dashboard() {
+  const totalNet = state.trades.reduce(
+    (sum, trade) => sum + Number(trade.net || 0),
+    0
+  );
+
+  return {
     app: 'NIFTY V4 PRO Paper Scanner',
-    status: 'Running',
+    version: 4,
     mode: 'READ_ONLY_DATA / PAPER_TRADING',
     realOrders: false,
-    message: 'Paper trading only. No real order placement.'
-  });
+    feed: state.feed,
+    lastUpdate: state.lastUpdate,
+    lastCycleTime: state.lastCycleTime,
+    cycleStatus: state.cycleStatus,
+    error: state.error,
+    niftyLtp: state.niftyLtp,
+    futures: state.futures,
+    trend: state.trend,
+    indicators: state.indicators,
+    scanner: state.scanner,
+    activeTrade: state.activeTrade,
+    day: state.day,
+    trades: state.trades,
+    totalTrades: state.trades.length,
+    totalNet: round(totalNet, 2),
+    storageReady: state.storageReady,
+    storageError: state.storageError,
+    logs: state.logs,
+    config: {
+      ...CFG,
+      realOrders: false,
+      orderPlacementAvailable: false
+    }
+  };
+}
+
+// ---------------- EXPRESS ROUTES ----------------
+
+app.get('/', (req, res) => {
+  res.sendFile(
+    path.join(__dirname, 'NIFTY_Demo_Live_Price_Ready-2.html'),
+    error => {
+      if (error && !res.headersSent) {
+        res.status(200).send(
+          'NIFTY V4 PRO backend running. Open /api/dashboard for status.'
+        );
+      }
+    }
+  );
 });
 
 app.get('/health', (req, res) => {
   res.json({
+    app: 'NIFTY V4 PRO Paper Scanner',
+    version: 4,
     status: 'Running',
     feed: state.feed,
+    mode: 'READ_ONLY_DATA / PAPER_TRADING',
     realOrders: false,
     storageReady: state.storageReady,
-    cycleStatus: state.cycleStatus,
-    lastUpdate: state.lastUpdate,
-    error: state.error
+    futures: state.futures,
+    time: new Date().toISOString()
   });
 });
 
 app.get('/status', (req, res) => {
   res.json({
-    app: 'NIFTY V4 PRO Paper Scanner',
-    mode: 'READ_ONLY_DATA / PAPER_TRADING',
-    realOrders: false,
+    status: 'Running',
     feed: state.feed,
+    realOrders: false,
+    activeTrade: Boolean(state.activeTrade),
     lastUpdate: state.lastUpdate,
-    niftyLtp: state.niftyLtp,
-    trend: state.trend,
     cycleStatus: state.cycleStatus,
-    error: state.error
+    error: state.error,
+    futures: state.futures
   });
 });
+
+app.get('/api/dashboard', (req, res) => res.json(dashboard()));
+app.get('/dashboard', (req, res) => res.json(dashboard()));
 
 app.get('/config', (req, res) => {
   res.json({
     app: 'NIFTY V4 PRO Paper Scanner',
+    version: 4,
     tokenConfigured: Boolean(TOKEN),
-    dataMode: 'READ_ONLY',
     demoTrading: true,
+    paperTrading: true,
     realOrders: false,
-    targetPercent: CFG.targetPct,
-    stopPercent: CFG.initialSlPct,
-    maxTradesPerDay: CFG.maxTradesDay,
-    pollingMs: CFG.pollMs,
-    storageFile: SAVE_FILE
+    orderPlacementAvailable: false,
+    ...CFG
+  });
+});
+
+app.get('/nifty', (req, res) => {
+  res.json({
+    status: state.feed,
+    instrumentKey: SPOT_KEY,
+    ltp: state.niftyLtp,
+    futures: state.futures,
+    trend: state.trend,
+    indicators: state.indicators,
+    lastUpdate: state.lastUpdate,
+    realOrders: false
   });
 });
 
 app.get('/indicators', (req, res) => {
   res.json({
-    status: state.indicators?.ready
-      ? 'Ready'
-      : 'Waiting',
-    niftyLtp: state.niftyLtp,
-    trend: state.trend,
-    indicators: state.indicators,
-    lastUpdate: state.lastUpdate,
-    error: state.error
-  });
-});
-
-app.get('/api/dashboard', (req, res) => {
-  res.json({
-    app: 'NIFTY V4 PRO Paper Scanner',
-    mode: 'READ_ONLY_DATA / PAPER_TRADING',
-    realOrders: false,
-
-    feed: state.feed,
-    lastUpdate: state.lastUpdate,
+    status: state.indicators ? 'Ready' : 'Waiting',
     niftyLtp: state.niftyLtp,
     futures: state.futures,
-    trend: state.trend,
     indicators: state.indicators,
-
+    trend: state.trend,
     scanner: state.scanner,
-    activeTrade: getOpenTrade(),
-
-    trades: state.trades.slice(0, 100),
-    day: state.day,
-
-    storageReady: state.storageReady,
-    storageError: state.storageError,
-
-    cycleStatus: state.cycleStatus,
-    lastCycleTime: state.lastCycleTime,
-
-    error: state.error,
-    logs: state.logs
-  });
-});
-
-app.get('/api/trades', (req, res) => {
-  res.json({
-    realOrders: false,
-    activeTrade: getOpenTrade(),
-    trades: state.trades,
-    day: state.day
+    realOrders: false
   });
 });
 
 // ---------------- START SERVER ----------------
 
-ensureStorage();
-refreshDay();
+loadState();
+resetDay();
 
 app.listen(PORT, () => {
-  console.log(
-    `NIFTY V4 Paper Scanner running on port ${PORT}`
-  );
+  console.log(`NIFTY V4 PRO Paper Scanner running on port ${PORT}`);
+  console.log('Mode: READ_ONLY_DATA / PAPER_TRADING');
+  console.log('Futures: AUTOMATIC DISCOVERY');
+  console.log('VWAP: FUTURES VOLUME BASED');
+  console.log('Scanner: analyzes nearest 12 strikes per side; displays top 3');
+  console.log('Trade audit: entry context, sampled LTP, SL trigger and observed exit');
+  console.log('Real order placement: HARD DISABLED');
 
-  log('NIFTY V4 server started', 'INFO');
+  if (!TOKEN) {
+    console.log('WARNING: UPSTOX_ACCESS_TOKEN is not configured');
+  }
 
-  scannerCycle();
-
-  setInterval(
-    scannerCycle,
-    CFG.pollMs
-  );
+  runCycle();
+  setInterval(runCycle, CFG.pollMs);
 });
