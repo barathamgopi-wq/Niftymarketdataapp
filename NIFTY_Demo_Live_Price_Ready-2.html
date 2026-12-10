@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NIFTY V2 PRO Paper Scanner</title>
+<title>NIFTY V4.2 PRO Paper Scanner</title>
 
 <style>
 :root {
@@ -19,16 +19,14 @@
   --blue:#62a8ff;
 }
 
-* {
-  box-sizing:border-box;
-}
+* { box-sizing:border-box; }
 
 body {
   margin:0;
   padding:14px;
   background:var(--bg);
   color:var(--text);
-  font-family:Arial, sans-serif;
+  font-family:Arial,sans-serif;
 }
 
 header {
@@ -40,11 +38,7 @@ header {
   margin-bottom:16px;
 }
 
-h1 {
-  font-size:22px;
-  margin:0;
-  color:#fff;
-}
+h1 { font-size:22px; margin:0; color:#fff; }
 
 .subtitle {
   color:var(--muted);
@@ -59,13 +53,8 @@ h1 {
   background:#263650;
 }
 
-.status.online {
-  color:var(--green);
-}
-
-.status.offline {
-  color:var(--red);
-}
+.status.online { color:var(--green); }
+.status.offline { color:var(--red); }
 
 .paper {
   color:var(--yellow);
@@ -107,25 +96,12 @@ h1 {
   margin-top:7px;
 }
 
-.green {
-  color:var(--green);
-}
+.green { color:var(--green); }
+.red { color:var(--red); }
+.yellow { color:var(--yellow); }
+.blue { color:var(--blue); }
 
-.red {
-  color:var(--red);
-}
-
-.yellow {
-  color:var(--yellow);
-}
-
-.blue {
-  color:var(--blue);
-}
-
-.section {
-  margin-top:14px;
-}
+.section { margin-top:14px; }
 
 .section-title {
   font-size:16px;
@@ -141,9 +117,7 @@ h1 {
   overflow:hidden;
 }
 
-.table-wrap {
-  overflow-x:auto;
-}
+.table-wrap { overflow-x:auto; }
 
 table {
   width:100%;
@@ -239,35 +213,16 @@ th {
 }
 
 @media(max-width:850px) {
-  .grid {
-    grid-template-columns:repeat(2,1fr);
-  }
-
-  .trade-grid {
-    grid-template-columns:repeat(2,1fr);
-  }
+  .grid { grid-template-columns:repeat(2,1fr); }
+  .trade-grid { grid-template-columns:repeat(2,1fr); }
 }
 
 @media(max-width:430px) {
-  body {
-    padding:9px;
-  }
-
-  h1 {
-    font-size:18px;
-  }
-
-  .value {
-    font-size:19px;
-  }
-
-  .card {
-    padding:11px;
-  }
-
-  .trade-item {
-    padding:10px;
-  }
+  body { padding:9px; }
+  h1 { font-size:18px; }
+  .value { font-size:19px; }
+  .card { padding:11px; }
+  .trade-item { padding:10px; }
 }
 </style>
 </head>
@@ -276,7 +231,7 @@ th {
 
 <header>
   <div>
-    <h1>⚡ NIFTY V2 PRO</h1>
+    <h1>⚡ NIFTY V4.2 PRO</h1>
     <div class="subtitle">Option Chain Scanner · Paper Trading Terminal</div>
   </div>
 
@@ -288,8 +243,6 @@ th {
 <div class="paper">
   ● PAPER TRADING ONLY — REAL ORDERS DISABLED
 </div>
-
-<!-- MARKET OVERVIEW -->
 
 <div class="grid">
 
@@ -319,13 +272,10 @@ th {
 
 </div>
 
-<!-- MARKET DATA -->
-
 <div class="panel">
   <h2 class="section-title">Market Indicators</h2>
 
   <div class="trade-grid">
-
     <div class="trade-item">
       <span>NIFTY VWAP</span>
       <strong id="niftyVwap">--</strong>
@@ -345,17 +295,13 @@ th {
       <span>Last Update</span>
       <strong id="lastUpdate">--</strong>
     </div>
-
   </div>
 </div>
-
-<!-- DAILY SUMMARY -->
 
 <div class="section">
   <h2 class="section-title">Daily Paper Trading Summary</h2>
 
   <div class="grid">
-
     <div class="card">
       <h3>Trades Today</h3>
       <div class="value" id="dayTrades">0</div>
@@ -375,11 +321,8 @@ th {
       <h3>Scanner Status</h3>
       <div class="value yellow" id="cycleStatus">--</div>
     </div>
-
   </div>
 </div>
-
-<!-- OPTION SCANNER -->
 
 <div class="panel section">
   <h2 class="section-title">🔍 Option Chain Scanner</h2>
@@ -419,8 +362,6 @@ th {
   </div>
 </div>
 
-<!-- ACTIVE TRADE -->
-
 <div class="panel section">
   <h2 class="section-title">📈 Active Paper Trade</h2>
 
@@ -428,8 +369,6 @@ th {
     No active paper trade
   </div>
 </div>
-
-<!-- TRADE HISTORY -->
 
 <div class="panel section">
   <h2 class="section-title">📚 Trade History</h2>
@@ -462,8 +401,6 @@ th {
   </div>
 </div>
 
-<!-- LOGS -->
-
 <div class="panel section">
   <h2 class="section-title">System Activity Logs</h2>
   <div id="logs">
@@ -472,7 +409,7 @@ th {
 </div>
 
 <div class="footer">
-  NIFTY V2 PRO · READ-ONLY DATA · PAPER SIMULATION ONLY
+  NIFTY V4.2 PRO · READ-ONLY DATA · PAPER SIMULATION ONLY
   <br>
   No real orders are placed by this dashboard.
 </div>
@@ -647,13 +584,27 @@ function updateActiveTrade(d) {
     return;
   }
 
-  const ltp = Number(trade.ltp || 0);
-  const entry = Number(trade.entry || 0);
-  const qty = Number(trade.qty || 0);
+  const rawLtp = trade.currentLtp ?? trade.ltp;
+  const rawEntry = trade.entry;
+  const rawQty = trade.quantity ?? trade.qty;
 
-  const gross = (ltp - entry) * qty;
-  const net = gross - Number(trade.charges || 0);
-  const gain = entry > 0 ? ((ltp / entry) - 1) * 100 : 0;
+  const ltp = Number(rawLtp);
+  const entry = Number(rawEntry);
+  const qty = Number(rawQty);
+
+  const validPrices =
+    Number.isFinite(ltp) && ltp > 0 &&
+    Number.isFinite(entry) && entry > 0 &&
+    Number.isFinite(qty) && qty > 0;
+
+  const gross = validPrices ? (ltp - entry) * qty : null;
+  const charges = Number(trade.charges || 0);
+  const net = gross === null ? null : gross - charges;
+  const gain = validPrices ? ((ltp / entry) - 1) * 100 : null;
+
+  const investment = Number(trade.investment) > 0
+    ? Number(trade.investment)
+    : (entry > 0 && qty > 0 ? entry * qty : null);
 
   box.innerHTML = `
     <div class="paper">
@@ -674,7 +625,7 @@ function updateActiveTrade(d) {
 
       <div class="trade-item">
         <span>Current LTP</span>
-        <strong>${money(ltp)}</strong>
+        <strong>${validPrices ? money(ltp) : "DATA UNAVAILABLE"}</strong>
       </div>
 
       <div class="trade-item">
@@ -684,7 +635,7 @@ function updateActiveTrade(d) {
 
       <div class="trade-item">
         <span>Investment</span>
-        <strong>${money(trade.investment)}</strong>
+        <strong>${money(investment)}</strong>
       </div>
 
       <div class="trade-item">
@@ -709,22 +660,28 @@ function updateActiveTrade(d) {
 
       <div class="trade-item">
         <span>Gain %</span>
-        <strong class="${pnlClass(gain)}">${fmt(gain)}%</strong>
+        <strong class="${gain === null ? "yellow" : pnlClass(gain)}">
+          ${gain === null ? "DATA UNAVAILABLE" : fmt(gain) + "%"}
+        </strong>
       </div>
 
       <div class="trade-item">
         <span>Gross P&L</span>
-        <strong class="${pnlClass(gross)}">${money(gross)}</strong>
+        <strong class="${gross === null ? "yellow" : pnlClass(gross)}">
+          ${money(gross)}
+        </strong>
       </div>
 
       <div class="trade-item">
         <span>Net P&L (estimated)</span>
-        <strong class="${pnlClass(net)}">${money(net)}</strong>
+        <strong class="${net === null ? "yellow" : pnlClass(net)}">
+          ${money(net)}
+        </strong>
       </div>
 
       <div class="trade-item">
         <span>Estimated Charges</span>
-        <strong>${money(trade.charges)}</strong>
+        <strong>${money(charges)}</strong>
       </div>
 
       <div class="trade-item">
@@ -776,7 +733,7 @@ function updateHistory(d) {
       <td>${fmt(t.strike, 0)}</td>
       <td>${money(t.entry)}</td>
       <td>${money(t.exit)}</td>
-      <td>${fmt(t.qty, 0)}</td>
+      <td>${fmt(t.quantity ?? t.qty, 0)}</td>
       <td class="${pnlClass(t.gross)}">${money(t.gross)}</td>
       <td>${money(t.charges)}</td>
       <td class="${pnlClass(t.net)}">${money(t.net)}</td>
