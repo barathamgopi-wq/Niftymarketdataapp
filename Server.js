@@ -1,7 +1,7 @@
 'use strict';
 
 /*
-  NIFTY V4 PRO PAPER SCANNER
+  NIFTY V4.2 PRO PAPER SCANNER
   UPSTOX READ-ONLY MARKET DATA
   AUTO NIFTY FUTURES DISCOVERY
   FUTURES 5-MINUTE EMA / RSI / VWAP
@@ -49,7 +49,7 @@ const CFG = Object.freeze({
   maxLossesInRow: 2,
   cooldownMin: 15,
 
-  // Profit-lock stages.
+  // Profit-lock stages. At +5% lock +1% instead of merely break-even.
   trailStages: [
     { gain: 5, lock: 1 },
     { gain: 8, lock: 3 },
@@ -59,7 +59,7 @@ const CFG = Object.freeze({
     { gain: 18, lock: 13 }
   ],
   peakTrailStartPct: 8,
-  peakTrailKeepPct: 0.96,
+  peakTrailKeepPct: 0.96, // 96% of peak = 4% below peak
 
   spreadMaxPct: 2.5,
   strikesToAnalyzePerSide: 12,
@@ -126,6 +126,42 @@ function dayKey() {
   }).format(new Date());
 }
 
+function istDateKey(timestamp) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata'
+  }).format(new Date(timestamp));
+}
+
+function isRegularSessionCandle(candle) {
+  const date = new Date(candle.ts);
+  if (!Number.isFinite(date.getTime())) return false;
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const get = key => parts.find(x => x.type === key)?.value;
+  const weekday = get('weekday');
+  const minutes = Number(get('hour')) * 60 + Number(get('minute'));
+
+  // Candle timestamps are candle start times. 15:25 is the final
+  // eligible 5-minute candle; candles starting at/after 15:30 are excluded.
+  return !['Sat', 'Sun'].includes(weekday) &&
+    minutes >= 555 && minutes < 930;
+}
+
+function isFreshCandle(candle, intervalMinutes, maxAgeMs) {
+  if (!candle || !isRegularSessionCandle(candle)) return false;
+  const start = new Date(candle.ts).getTime();
+  if (!Number.isFinite(start)) return false;
+  const closeTime = start + intervalMinutes * 60000;
+  const age = Date.now() - closeTime;
+  return age >= 0 && age <= maxAgeMs;
+}
+
 function istParts() {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -145,7 +181,7 @@ function istParts() {
 function entryTimeAllowed() {
   const t = istParts();
   return !['Sat', 'Sun'].includes(t.day) &&
-    t.minutes >= 570 && t.minutes < 915;
+    t.minutes >= 570 && t.minutes < 915; // 09:30 to 15:15 IST
 }
 
 function num(value) {
@@ -287,7 +323,9 @@ async function getNiftyFuture() {
     `NIFTY FUTURES FOUND: ${instrument.tradingSymbol} | ${instrument.instrumentKey} | ${instrument.expiry}`
   );
   return instrument;
-}// ---------------- CANDLES AND INDICATORS ----------------
+}
+
+// ---------------- CANDLES AND INDICATORS ----------------
 
 function dateDaysAgo(days) {
   const today = dayKey();
@@ -370,7 +408,8 @@ function completedCandles(candles, minutes) {
   return candles.filter(c => {
     const start = new Date(c.ts).getTime();
     return Number.isFinite(start) &&
-      start + minutes * 60000 <= now;
+      start + minutes * 60000 <= now &&
+      isRegularSessionCandle(c);
   });
 }
 
@@ -435,7 +474,9 @@ function vwap(candles) {
 
 function calcIndicators(candles) {
   const closes = candles.map(c => c.c);
-  const vw = vwap(candles);
+  // VWAP is calculated from today's regular-session candles only.
+  const todayCandles = candles.filter(c => istDateKey(c.ts) === dayKey());
+  const vw = vwap(todayCandles);
   return {
     ema9: ema(closes, 9),
     ema21: ema(closes, 21),
@@ -481,7 +522,7 @@ function saveState() {
     const temp = SAVE_FILE + '.tmp';
 
     fs.writeFileSync(temp, JSON.stringify({
-      version: 4,
+      version: 4.2,
       trades: state.trades,
       day: state.day,
       activeTrade: state.activeTrade
@@ -508,10 +549,15 @@ function loadState() {
     state.day = data.day || state.day;
     state.activeTrade = data.activeTrade || null;
 
-    // V3 active trade compatibility.
+    // V3 active trade compatibility: add V4 audit fields without
+    // changing the original entry, SL, quantity, or trade history.
     if (state.activeTrade) {
       const t = state.activeTrade;
       if (!Array.isArray(t.auditQuotes)) t.auditQuotes = [];
+      if (!Object.prototype.hasOwnProperty.call(t, 'currentLtp')) t.currentLtp = null;
+      if (!t.quoteStatus) t.quoteStatus = 'UNKNOWN';
+      if (!Object.prototype.hasOwnProperty.call(t, 'quoteUpdatedAt')) t.quoteUpdatedAt = null;
+      if (!Object.prototype.hasOwnProperty.call(t, 'quoteError')) t.quoteError = null;
       if (!Array.isArray(t.trailEvents)) t.trailEvents = [];
       if (!Number.isFinite(Number(t.peak))) t.peak = Number(t.entry);
       if (!Number.isFinite(Number(t.lockStage))) t.lockStage = 0;
@@ -577,12 +623,7 @@ async function getQuote(key) {
   const ltp = num(quote?.last_price ?? quote?.ltp);
 
   if (ltp == null || ltp <= 0) {
-    return {
-      ltp: await getLtp(key),
-      bid: null,
-      ask: null,
-      time: new Date().toISOString()
-    };
+    return { ltp: await getLtp(key), bid: null, ask: null, time: new Date().toISOString() };
   }
 
   const depth = quote?.depth || {};
@@ -647,7 +688,9 @@ async function getOptionChain(expiry) {
     `https://api.upstox.com/v2/option/chain?instrument_key=${enc(SPOT_KEY)}&expiry_date=${enc(expiry)}`
   );
   return json.data || [];
-}// ---------------- OPTION CANDIDATES ----------------
+}
+
+// ---------------- OPTION CANDIDATES ----------------
 
 function makeCandidate(row, side, spot, contractMap) {
   const option = side === 'CE' ? row.call_options : row.put_options;
@@ -701,8 +744,16 @@ async function getOptionAnalysis(key, side) {
     };
   }
 
-  const analysis = calcIndicators(candles);
   const last = candles.at(-1);
+  if (!isFreshCandle(last, 1, 3 * 60 * 1000)) {
+    return {
+      ready: false,
+      count: candles.length,
+      reason: 'Latest completed 1-minute option candle is stale'
+    };
+  }
+
+  const analysis = calcIndicators(candles);
   const previous = candles.at(-2);
   const previousEma9 = ema(candles.slice(0, -1).map(c => c.c), 9);
 
@@ -772,7 +823,7 @@ async function scanSide(chain, side, spot, contractMap) {
 
   const analyzed = [];
 
-  // Analyze every selected strike.
+  // Analyze every selected strike. Do not stop after finding three candidates.
   for (const row of rows) {
     const candidate = makeCandidate(row, side, spot, contractMap);
     if (!candidate) continue;
@@ -898,6 +949,10 @@ function openPaperTrade(candidate, lotSize, entryContext) {
     trailEvents: [],
     auditQuotes: [],
     reversalCount: 0,
+    currentLtp: null,
+    quoteUpdatedAt: null,
+    quoteStatus: 'WAITING_FOR_FIRST_QUOTE',
+    quoteError: null,
 
     exit: null,
     exitTime: null,
@@ -1045,7 +1100,8 @@ function updatePaperTrade(price) {
 
   if (ltp <= trade.sl) {
     const trailingActive = trade.sl > trade.initialSL + 0.000001;
-    // Observed quote is not a guaranteed stop fill.
+    // Important: this is the observed quote, not a guaranteed stop fill.
+    // exitTriggerPrice records the stop level that was crossed.
     return closePaperTrade(
       ltp,
       trailingActive ? 'TRAILING_STOP_LOSS' : 'INITIAL_STOP_LOSS',
@@ -1054,7 +1110,9 @@ function updatePaperTrade(price) {
   }
 
   return trade;
-}// ---------------- EARLY EXIT ----------------
+}
+
+// ---------------- EARLY EXIT ----------------
 
 async function checkEarlyExit() {
   const trade = state.activeTrade;
@@ -1131,6 +1189,12 @@ async function runCycle() {
       await getCandles(niftyFuture.instrumentKey, 5),
       5
     );
+    const latestFutureCandle = futuresCandles.at(-1) || null;
+    const futuresCandleFresh = isFreshCandle(
+      latestFutureCandle,
+      5,
+      8 * 60 * 1000
+    );
 
     state.indicators = calcIndicators(futuresCandles);
     state.indicators.source = 'NIFTY_FUTURES';
@@ -1144,10 +1208,42 @@ async function runCycle() {
 
     // Manage open paper position first, even outside new-entry hours.
     if (state.activeTrade) {
-      const quote = await getQuote(state.activeTrade.instrumentKey);
-      updatePaperTrade(quote.ltp);
-      if (state.activeTrade) await checkEarlyExit();
-      state.cycleStatus = 'MANAGING_PAPER_TRADE';
+      try {
+        const quote = await getQuote(state.activeTrade.instrumentKey);
+        if (Number.isFinite(quote.ltp) && quote.ltp > 0) {
+          state.activeTrade.currentLtp = quote.ltp;
+          state.activeTrade.quoteUpdatedAt = quote.time || new Date().toISOString();
+          state.activeTrade.quoteStatus = 'LIVE';
+          state.activeTrade.quoteError = null;
+          updatePaperTrade(quote.ltp);
+          if (state.activeTrade) await checkEarlyExit();
+        } else {
+          throw new Error('Broker returned an invalid option LTP');
+        }
+      } catch (quoteError) {
+        if (state.activeTrade) {
+          state.activeTrade.quoteStatus = 'UNAVAILABLE';
+          state.activeTrade.quoteError = quoteError.message;
+          log(`ACTIVE TRADE QUOTE UNAVAILABLE: ${quoteError.message}`, 'WARN');
+          saveState();
+        }
+      }
+      state.cycleStatus = state.activeTrade
+        ? (state.activeTrade.quoteStatus === 'LIVE' ? 'MANAGING_PAPER_TRADE' : 'MANAGING_TRADE_QUOTE_UNAVAILABLE')
+        : 'PAPER_TRADE_CLOSED';
+      return;
+    }
+
+    if (!entryTimeAllowed()) {
+      state.cycleStatus = 'WAIT_MARKET_CLOSED';
+      state.scanner = [];
+      return;
+    }
+
+    if (!futuresCandleFresh) {
+      state.cycleStatus = 'WAIT_STALE_FUTURES_CANDLE';
+      state.scanner = [];
+      log('Entry blocked: latest completed 5-minute futures candle is stale', 'BLOCK');
       return;
     }
 
@@ -1261,8 +1357,8 @@ function dashboard() {
   );
 
   return {
-    app: 'NIFTY V4 PRO Paper Scanner',
-    version: 4,
+    app: 'NIFTY V4.2 PRO Paper Scanner',
+    version: 4.2,
     mode: 'READ_ONLY_DATA / PAPER_TRADING',
     realOrders: false,
     feed: state.feed,
@@ -1291,7 +1387,7 @@ function dashboard() {
   };
 }
 
-// ---------------- EXPRESS ROUTES ----------------
+// ---------------- EXPRESS ROUTES (V3 COMPATIBLE) ----------------
 
 app.get('/', (req, res) => {
   res.sendFile(
@@ -1299,7 +1395,7 @@ app.get('/', (req, res) => {
     error => {
       if (error && !res.headersSent) {
         res.status(200).send(
-          'NIFTY V4 PRO backend running. Open /api/dashboard for status.'
+          'NIFTY V4.2 PRO backend running. Open /api/dashboard for status.'
         );
       }
     }
@@ -1308,8 +1404,8 @@ app.get('/', (req, res) => {
 
 app.get('/health', (req, res) => {
   res.json({
-    app: 'NIFTY V4 PRO Paper Scanner',
-    version: 4,
+    app: 'NIFTY V4.2 PRO Paper Scanner',
+    version: 4.2,
     status: 'Running',
     feed: state.feed,
     mode: 'READ_ONLY_DATA / PAPER_TRADING',
@@ -1338,8 +1434,8 @@ app.get('/dashboard', (req, res) => res.json(dashboard()));
 
 app.get('/config', (req, res) => {
   res.json({
-    app: 'NIFTY V4 PRO Paper Scanner',
-    version: 4,
+    app: 'NIFTY V4.2 PRO Paper Scanner',
+    version: 4.2,
     tokenConfigured: Boolean(TOKEN),
     demoTrading: true,
     paperTrading: true,
@@ -1380,7 +1476,7 @@ loadState();
 resetDay();
 
 app.listen(PORT, () => {
-  console.log(`NIFTY V4 PRO Paper Scanner running on port ${PORT}`);
+  console.log(`NIFTY V4.2 PRO Paper Scanner running on port ${PORT}`);
   console.log('Mode: READ_ONLY_DATA / PAPER_TRADING');
   console.log('Futures: AUTOMATIC DISCOVERY');
   console.log('VWAP: FUTURES VOLUME BASED');
